@@ -6963,14 +6963,8 @@ def handle_meta_whatsapp_webhook(
 
             # =========================================================
             # MENÚ PRINCIPAL Y BIENVENIDA CON BANNER MULTI-VETERINARIA
-            # Se muestra con el banner gráfico en el primer contacto o tras >= 15 días sin escribir
+            # En saludos ('hola', 'buenas', etc.) siempre envía PRIMERO el banner y LUEGO la lista interactiva
             # =========================================================
-            normalized_greeting = lower_text.strip("¡!¿?., ")
-            menu_keywords = {"menu", "menú", "inicio", "start", "volver"}
-            greeting_keywords = {
-                "hola", "buenas", "buenos dias", "buenos días",
-                "buenas tardes", "buenas noches", "hi", "hello",
-            }
             direct_intent_keywords = ("membres", "8990", "plan", "carn", "historial")
             urgent_opening_keywords = (
                 "respira", "ahog", "asfix", "cianosis", "atropell", "golpe", "sangr",
@@ -6984,14 +6978,12 @@ def handle_meta_whatsapp_webhook(
                 clinica_slug=clinica_slug,
                 now=ahora,
             )
-            is_explicit_menu = (
-                action_id == "BTN_MENU_PRINCIPAL"
-                or normalized_greeting in menu_keywords
-                or (
-                    normalized_greeting in greeting_keywords
-                    and step not in ("AWAITING_SUB_PET_NAME", "AWAITING_TRIAGE_SYMPTOMS")
-                )
+            is_greeting_or_menu = (
+                not action_id
+                and step != "AWAITING_SUB_PET_NAME"
+                and _is_greeting_or_menu_text(user_text)
             )
+            is_explicit_menu = action_id == "BTN_MENU_PRINCIPAL" or is_greeting_or_menu
             is_first_or_15d_welcome = (
                 banner_due_now
                 and not action_id
@@ -7013,6 +7005,7 @@ def handle_meta_whatsapp_webhook(
                     incoming_phone_number_id=incoming_phone_id,
                     background_tasks=background_tasks,
                     now=ahora,
+                    force_banner=(is_greeting_or_menu or is_first_or_15d_welcome),
                 )
                 session_row.context_json = dict(ctx)
                 session_row.current_step = "MAIN_MENU"
@@ -9848,6 +9841,27 @@ def _normalize_search_text(txt: str) -> str:
     norm = unicodedata.normalize("NFKD", str(txt or "").lower())
     no_accents = "".join(ch for ch in norm if not unicodedata.combining(ch))
     return re.sub(r"[^\w\s]", " ", no_accents)
+
+
+def _is_greeting_or_menu_text(raw_text: str) -> bool:
+    """Detecta saludos ('hola', 'holaa', 'buenas tardes', etc.) o comandos de menú."""
+    import re
+    norm = " ".join(_normalize_search_text(raw_text).split())
+    if not norm:
+        return False
+    if norm in {"menu", "inicio", "start", "volver", "opciones"}:
+        return True
+    if "quiero activar mi ficha" in norm:
+        return True
+    greeting_re = re.compile(
+        r"^(?:"
+        r"hol+a+s*|holi+s*|ola+s*|alo+|hey+|hi+|hello+|saludos|"
+        r"buen(?:o|a)?s?\s*(?:dias?|tardes?|noches?)?|"
+        r"buen\s+dia|"
+        r"que\s+tal"
+        r")(?:\s+(?:a\s+todos|doctora?|dra|daniela|covet|como\s+esta(?:s|n)?|que\s+tal|buenas(?:\s+(?:tardes?|noches?))?|buenos\s+dias?|por\s+favor|pls))*$"
+    )
+    return bool(greeting_re.match(norm))
 
 
 def _handle_educational_card_match(
