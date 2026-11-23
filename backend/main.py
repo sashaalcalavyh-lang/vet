@@ -562,6 +562,187 @@ def run_safe_migrations(engine_instance):
 
 BANNERS_DIR = Path(__file__).resolve().parent / "assets" / "banners"
 PUBLIC_API_BASE_URL = os.getenv("PUBLIC_API_BASE_URL", "https://vet-api.142.132.233.38.sslip.io").rstrip("/")
+PUBLIC_FRONTEND_URL = os.getenv("PUBLIC_FRONTEND_URL", "https://vet.142.132.233.38.sslip.io").rstrip("/")
+
+WHATSAPP_STEP_CARD_FILES = {
+    "daniela": {
+        "membresia": "daniela_membresia_card.png",
+        "cuidados-conejo": "daniela_cuidados_conejo_card.png",
+        "cuidados": "daniela_cuidados_conejo_card.png",
+    },
+    "default": {
+        "membresia": "covet_default_membresia_card.png",
+        "cuidados-conejo": "covet_default_cuidados_card.png",
+        "cuidados": "covet_default_cuidados_card.png",
+    },
+}
+
+
+def get_tenant_step_card_url(
+    clinica_slug: Optional[str],
+    step_name: str,
+) -> Optional[str]:
+    """Devuelve la URL HTTPS de la tarjeta visual por paso (`membresia`, `cuidados-conejo`)."""
+    slug = (clinica_slug or "covet-default").strip().lower()
+    clean_step = (step_name or "welcome").strip().lower()
+    if PUBLIC_API_BASE_URL.startswith("https://"):
+        return f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/cards/{slug}/{clean_step}.png"
+    return None
+
+
+def get_tenant_carnet_pdf_url(
+    clinica_slug: Optional[str],
+    tutor_nombre: str = "Tutor(a) CoVet",
+    paciente_nombre: str = "Copito",
+    especie: str = "Conejo",
+    folio: str = "COVET-2026-DEMO",
+    vacuna: str = "Control / Triple Viral",
+    desparasitacion: str = "Al día",
+) -> Optional[str]:
+    """Construye la URL HTTPS firmada con parámetros limpios para descargar el Carné Clínico PDF."""
+    if not PUBLIC_API_BASE_URL.startswith("https://"):
+        return None
+    from urllib.parse import urlencode
+    slug = (clinica_slug or "dra-daniela-alcazar").strip().lower()
+    qs = urlencode({
+        "tutor": tutor_nombre[:60],
+        "paciente": paciente_nombre[:50],
+        "especie": especie[:30],
+        "folio": folio[:40],
+        "vacuna": vacuna[:50],
+        "desparasitacion": desparasitacion[:50],
+    })
+    return f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/carnet/{slug}.pdf?{qs}"
+
+
+def _pdf_safe_text(value: str) -> bytes:
+    """Convierte texto UTF-8 a Latin-1 seguro para Helvetica PDF WinAnsiEncoding."""
+    normalized = (
+        str(value or "")
+        .replace("•", "-")
+        .replace("—", "-")
+        .replace("–", "-")
+        .encode("latin-1", errors="ignore")
+    )
+    escaped = (
+        normalized.replace(b"\\", b"\\\\")
+        .replace(b"(", b"\\(")
+        .replace(b")", b"\\)")
+    )
+    return escaped
+
+
+def _build_clinical_carnet_pdf_bytes(
+    clinica_slug: str,
+    nombre_doctora: str,
+    subtitulo: str,
+    tutor_nombre: str,
+    paciente_nombre: str,
+    especie: str,
+    folio: str,
+    vacuna: str,
+    desparasitacion: str,
+) -> bytes:
+    """Genera un Carné Clínico Veterinario PDF 1.4 válido sin dependencias externas."""
+    is_daniela = "daniela" in (clinica_slug or "").lower()
+    header_rgb = "0.847 0.106 0.376" if is_daniela else "0.000 0.475 0.420"
+    soft_bg_rgb = "0.988 0.894 0.925" if is_daniela else "0.878 0.949 0.945"
+    border_rgb = "0.957 0.561 0.694" if is_daniela else "0.502 0.796 0.769"
+    accent_text_rgb = "0.416 0.043 0.216" if is_daniela else "0.000 0.302 0.251"
+    fecha_hoy = datetime.datetime.utcnow().strftime("%d-%m-%Y")
+
+    ops: List[bytes] = [
+        # Outer border & header banner
+        f"{soft_bg_rgb} rg 36 690 540 112 re f\n".encode("ascii"),
+        f"{header_rgb} rg 36 774 540 28 re f\n".encode("ascii"),
+        f"{border_rgb} RG 1.2 w 36 60 540 742 re S\n".encode("ascii"),
+        b"BT /F2 11 Tf 1 1 1 rg 52 784 Td (",
+        _pdf_safe_text("COVET HISTORIAL CLINICO 24/7  -  CARNE PREVENTIVO DIGITAL"),
+        b") Tj ET\n",
+        b"BT /F2 19 Tf " + accent_text_rgb.encode("ascii") + b" rg 52 740 Td (",
+        _pdf_safe_text(nombre_doctora),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.28 0.28 0.30 rg 52 718 Td (",
+        _pdf_safe_text(f"{subtitulo}  |  Emitido: {fecha_hoy}"),
+        b") Tj ET\n",
+        # Patient card box
+        f"{soft_bg_rgb} rg 52 570 508 96 re f\n".encode("ascii"),
+        f"{border_rgb} RG 0.9 w 52 570 508 96 re S\n".encode("ascii"),
+        b"BT /F2 12 Tf " + accent_text_rgb.encode("ascii") + b" rg 68 644 Td (",
+        _pdf_safe_text("IDENTIFICACION DEL PACIENTE Y TUTOR"),
+        b") Tj ET\n",
+        b"BT /F1 11 Tf 0.15 0.15 0.17 rg 68 622 Td (",
+        _pdf_safe_text(f"Paciente: {paciente_nombre} ({especie})"),
+        b") Tj ET\n",
+        b"BT /F1 11 Tf 0.15 0.15 0.17 rg 68 604 Td (",
+        _pdf_safe_text(f"Tutor(a): {tutor_nombre}"),
+        b") Tj ET\n",
+        b"BT /F2 11 Tf " + header_rgb.encode("ascii") + b" rg 68 584 Td (",
+        _pdf_safe_text(f"Folio Clinico: {folio}"),
+        b") Tj ET\n",
+        # Preventive table box
+        b"0.98 0.98 0.99 rg 52 380 508 165 re f\n",
+        f"{border_rgb} RG 0.9 w 52 380 508 165 re S\n".encode("ascii"),
+        b"BT /F2 12 Tf " + accent_text_rgb.encode("ascii") + b" rg 68 522 Td (",
+        _pdf_safe_text("CALENDARIO PREVENTIVO Y CONTROLES"),
+        b") Tj ET\n",
+        b"BT /F2 10.5 Tf 0.2 0.2 0.22 rg 68 494 Td (",
+        _pdf_safe_text("Proxima Vacunacion:"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.2 0.2 0.22 rg 220 494 Td (",
+        _pdf_safe_text(vacuna),
+        b") Tj ET\n",
+        b"BT /F2 10.5 Tf 0.2 0.2 0.22 rg 68 468 Td (",
+        _pdf_safe_text("Desparasitacion:"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.2 0.2 0.22 rg 220 468 Td (",
+        _pdf_safe_text(desparasitacion),
+        b") Tj ET\n",
+        b"BT /F2 10.5 Tf 0.2 0.2 0.22 rg 68 442 Td (",
+        _pdf_safe_text("Modalidad:"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.2 0.2 0.22 rg 220 442 Td (",
+        _pdf_safe_text("Atencion a Domicilio y Telemedicina 24/7"),
+        b") Tj ET\n",
+        b"BT /F2 10.5 Tf 0.2 0.2 0.22 rg 68 416 Td (",
+        _pdf_safe_text("Canal Oficial:"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.2 0.2 0.22 rg 220 416 Td (",
+        _pdf_safe_text(f"{PUBLIC_FRONTEND_URL}/?vet={clinica_slug}"),
+        b") Tj ET\n",
+        # Footer notice
+        b"BT /F1 9.5 Tf 0.42 0.42 0.45 rg 52 92 Td (",
+        _pdf_safe_text("Documento informativo emitido por CoVet conforme a Ley N 21.719 de Proteccion de Datos."),
+        b") Tj ET\n",
+        b"BT /F1 9.5 Tf 0.42 0.42 0.45 rg 52 76 Td (",
+        _pdf_safe_text("Conserva este PDF en tu chat para presentar controles y vacunas en cualquier momento."),
+        b") Tj ET\n",
+    ]
+    stream_bytes = b"".join(ops)
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
+        f"6 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii") + stream_bytes + b"\nendstream\nendobj\n",
+    ]
+
+    pdf_parts = [b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"]
+    offsets: List[int] = []
+    pos = len(pdf_parts[0])
+    for obj in objects:
+        offsets.append(pos)
+        pdf_parts.append(obj)
+        pos += len(obj)
+
+    xref_pos = pos
+    xref_lines = [f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii")]
+    for off in offsets:
+        xref_lines.append(f"{off:010d} 00000 n \n".encode("ascii"))
+    trailer = f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    return b"".join(pdf_parts + xref_lines + [trailer])
 
 
 def _clean_flow_base64(raw: Optional[str]) -> str:
@@ -5282,20 +5463,27 @@ def build_wa_main_menu_for_session(
     )
 
 
-def build_wa_membership_card_interactive(tenant_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def build_wa_membership_card_interactive(
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    card_image_url: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Construye la tarjeta interactiva de Membresía adaptada al precio y nombre de la veterinaria activa.
+    Si `card_image_url` es HTTPS válido, incluye la cabecera gráfica personalizada por paso.
     """
     t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
     precio_mem_str = format_clp(t.get("precio_membresia_clp", 8990))
+    clean_img = (card_image_url or "").strip()
+    header_payload: Dict[str, Any] = (
+        {"type": "image", "image": {"link": clean_img}}
+        if clean_img.startswith("https://")
+        else {"type": "text", "text": f"💖 Membresía Cuidado Continuo — {precio_mem_str}/mes"[:60]}
+    )
     return {
         "type": "interactive",
         "interactive": {
             "type": "button",
-            "header": {
-                "type": "text",
-                "text": f"💖 Membresía Cuidado Continuo — {precio_mem_str}/mes"[:60]
-            },
+            "header": header_payload,
             "body": {
                 "text": (
                     f"Protege a tu mascota todo el año con *{t['nombre_doctora']}* por solo *{precio_mem_str} mensuales* (IVA incl.):\n\n"
@@ -5304,7 +5492,7 @@ def build_wa_membership_card_interactive(tenant_cfg: Optional[Dict[str, Any]] = 
                     "✅ *Descuento en Consultas Extra:* 20% de descuento en consultas de urgencia o adicionales.\n\n"
                     "✅ *Historial Clínico en Vivo:* Acceso 24/7 aquí en WhatsApp con fechas de vacunación, desparasitación y notas clínicas.\n\n"
                     "✅ *Recordatorios Automáticos:* Te avisamos por este chat cuándo toca su próxima vacuna o desparasitación."
-                )
+                )[:1020]
             },
             "footer": {
                 "text": "Suscripción 100% en este chat • Sin links externos"
@@ -5335,6 +5523,100 @@ def build_wa_membership_card_interactive(tenant_cfg: Optional[Dict[str, Any]] = 
                 ]
             }
         }
+    }
+
+
+def build_wa_open_ficha_cta_interactive(
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    banner_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Construye una tarjeta `cta_url` funcional (sin bloqueo de Meta Flows) con el banner del doctor
+    y el botón para abrir directamente su ficha web white-label (`?vet=<slug>`).
+    """
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    slug = t["clinica_slug"]
+    clean_banner = (banner_url or "").strip()
+    header_payload: Dict[str, Any] = (
+        {"type": "image", "image": {"link": clean_banner}}
+        if clean_banner.startswith("https://")
+        else {"type": "text", "text": f"🌸 {t['nombre_doctora']}"[:60]}
+    )
+    display_cta = "Abrir Ficha Daniela" if "daniela" in slug else "Abrir Ficha Clínica"
+    target_url = f"{PUBLIC_FRONTEND_URL}/?vet={slug}"
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "cta_url",
+            "header": header_payload,
+            "body": {
+                "text": (
+                    f"🌸 *Ficha Clínica Web — {t['nombre_doctora']}*\n\n"
+                    "Revisa o completa los datos de tu mascota en nuestra ficha clínica personalizada, "
+                    "sin bloqueos de Meta Flows y con la identidad visual de tu doctora.\n\n"
+                    "Toca el botón de abajo para abrirla directamente:"
+                )[:1020]
+            },
+            "footer": {
+                "text": f"CoVet • {t['nombre_doctora'][:35]}"
+            },
+            "action": {
+                "name": "cta_url",
+                "parameters": {
+                    "display_text": display_cta[:20],
+                    "url": target_url,
+                },
+            },
+        },
+    }
+
+
+def build_wa_care_guide_card_interactive(
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    card_image_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Tarjeta educativa con imagen personalizada por paso (Cuidados de Conejos y Exóticos / Hogar).
+    """
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    clean_img = (card_image_url or "").strip()
+    header_payload: Dict[str, Any] = (
+        {"type": "image", "image": {"link": clean_img}}
+        if clean_img.startswith("https://")
+        else {"type": "text", "text": f"🐰 Guía de Cuidados — {t['nombre_doctora']}"[:60]}
+    )
+    is_exotics = t.get("incluye_exoticos", True)
+    body_text = (
+        (
+            f"🐰 *Guía Rápida de Cuidados — {t['nombre_doctora']}*\n\n"
+            "• *80% Heno fresco ilimitado:* esencial para el desgaste dental y digestión.\n"
+            "• *Agua limpia siempre disponible* en bebedero o pocillo pesado.\n"
+            "• *Verduras de hoja verde:* rúcula, achicoria o escarola (evitar lechuga iceberg y palta/cebolla).\n"
+            "• *Signo de alerta urgente:* si pasa > 10 horas sin comer ni hacer fecas, agenda de inmediato."
+        )
+        if is_exotics
+        else (
+            f"🐶🐱 *Guía Preventiva en Casa — {t['nombre_doctora']}*\n\n"
+            "• *Hidratación y dieta balanceada:* evitar cambios bruscos de alimento.\n"
+            "• *Vacunas y desparasitación al día* según calendario de su carné.\n"
+            "• *Revisa tu Carné 24/7* o agenda una consulta a domicilio cuando lo necesites."
+        )
+    )
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "header": header_payload,
+            "body": {"text": body_text[:1020]},
+            "footer": {"text": f"{t['nombre_doctora'][:36]} • Medicina Preventiva"},
+            "action": {
+                "buttons": [
+                    {"type": "reply", "reply": {"id": "BTN_TRIAJE_CITA", "title": "🩺 Agendar Control"}},
+                    {"type": "reply", "reply": {"id": "BTN_ENVIAR_CARNET_PDF", "title": "📄 Carné PDF"}},
+                    {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}},
+                ]
+            },
+        },
     }
 
 
@@ -5904,7 +6186,34 @@ def handle_meta_whatsapp_webhook(
                 )
                 continue
 
-            if lower_text.startswith("/flow"):
+            if lower_text.startswith("/flow") and not lower_text.startswith("/flowmeta"):
+                parts_flow = lower_text.split()
+                arg_flow = parts_flow[1] if len(parts_flow) > 1 else ""
+                if arg_flow in ("daniela", "dra-daniela-alcazar", "1"):
+                    ctx["dev_tenant_override"] = "dra-daniela-alcazar"
+                elif arg_flow in ("vet2", "piloto2", "vet-piloto-2", "2", "default", "covet"):
+                    ctx["dev_tenant_override"] = "vet-piloto-2"
+                session_row.context_json = dict(ctx)
+                session_row.updated_at = ahora
+                db.commit()
+
+                active_tenant = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
+                active_slug = active_tenant["clinica_slug"]
+                banner_url = get_tenant_banner_url(active_slug, db=db, tenant_cfg=active_tenant)
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        build_wa_open_ficha_cta_interactive(
+                            tenant_cfg=active_tenant,
+                            banner_url=banner_url,
+                        ),
+                        tenant_cfg=active_tenant,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            if lower_text.startswith("/flowmeta"):
                 parts_flow = lower_text.split()
                 arg_flow = parts_flow[1] if len(parts_flow) > 1 else ""
                 if arg_flow in ("daniela", "dra-daniela-alcazar", "1"):
@@ -6092,16 +6401,92 @@ def handle_meta_whatsapp_webhook(
                 continue
 
             # =========================================================
+            # TARJETA DE CUIDADOS CON IMAGEN PERSONALIZADA Y CARNÉ PDF
+            # =========================================================
+            if lower_text.startswith("/cuidados") or (
+                not action_id
+                and step == "MAIN_MENU"
+                and any(w in lower_text for w in ["cuidado", "heno", "alimenta"])
+                and not any(w in lower_text for w in urgent_opening_keywords)
+            ):
+                session_row.current_step = "MAIN_MENU"
+                session_row.updated_at = ahora
+                db.commit()
+                care_card_url = get_tenant_step_card_url(clinica_slug, "cuidados-conejo")
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        build_wa_care_guide_card_interactive(
+                            tenant_cfg=tenant_cfg,
+                            card_image_url=care_card_url,
+                        ),
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            if action_id == "BTN_ENVIAR_CARNET_PDF" or lower_text.startswith("/carnet") or lower_text.startswith("/carne"):
+                membresias = listar_membresias_y_carnet_vivo(telefono=clean_phone, limit=1, db=db)
+                if membresias:
+                    m0 = membresias[0]
+                    pdf_url = get_tenant_carnet_pdf_url(
+                        clinica_slug=clinica_slug,
+                        tutor_nombre=profile_name,
+                        paciente_nombre=m0.get("paciente_nombre", "Mascota"),
+                        especie=m0.get("especie", "Canino/Felino"),
+                        folio=m0.get("folio_membresia", "COVET-2026-001"),
+                        vacuna=str(m0.get("proxima_vacuna_fecha", "Al día")),
+                        desparasitacion=str(m0.get("proxima_desparasitacion_fecha", "Al día")),
+                    )
+                    filename_pdf = f"Carnet_{m0.get('paciente_nombre', 'Mascota').replace(' ', '_')}.pdf"
+                else:
+                    pdf_url = get_tenant_carnet_pdf_url(
+                        clinica_slug=clinica_slug,
+                        tutor_nombre=profile_name,
+                        paciente_nombre="Copito (Ejemplo)",
+                        especie="Conejo",
+                        folio="COVET-2026-DEMO",
+                        vacuna="Mixomatosis / Control Anual",
+                        desparasitacion="Control preventivo cada 3 meses",
+                    )
+                    filename_pdf = f"Carnet_Demo_{clinica_slug}.pdf"
+
+                session_row.current_step = "MAIN_MENU"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        {
+                            "type": "document",
+                            "document": {
+                                "link": pdf_url,
+                                "filename": filename_pdf,
+                                "caption": f"📄 Carné Clínico Digital — {tenant_cfg['nombre_doctora']}",
+                            },
+                        },
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            # =========================================================
             # FLUJO A: VER Y SUSCRIBIR MEMBRESÍA CUIDADO CONTINUO
             # =========================================================
             if action_id == "BTN_MEMBRESIA_8990" or "membres" in lower_text or "8990" in lower_text or "plan" in lower_text:
                 session_row.current_step = "VIEWING_MEMBERSHIP"
                 session_row.updated_at = ahora
                 db.commit()
+                membresia_card_url = get_tenant_step_card_url(clinica_slug, "membresia")
                 outbound_dispatches.append(
                     send_whatsapp_cloud_message(
                         raw_from,
-                        build_wa_membership_card_interactive(tenant_cfg),
+                        build_wa_membership_card_interactive(
+                            tenant_cfg=tenant_cfg,
+                            card_image_url=membresia_card_url,
+                        ),
                         tenant_cfg=tenant_cfg,
                         incoming_phone_number_id=incoming_phone_id
                     )
@@ -6257,7 +6642,11 @@ def handle_meta_whatsapp_webhook(
                                 "footer": {"text": f"{tenant_cfg['nombre_doctora'][:40]} • Historial 24/7"},
                                 "action": {
                                     "buttons": [
-                                        {"type": "reply", "reply": {"id": "SUB_INICIAR_8990", "title": "💖 Suscribir Mascota"}},
+                                        (
+                                            {"type": "reply", "reply": {"id": "BTN_ENVIAR_CARNET_PDF", "title": "📄 Descargar PDF"}}
+                                            if membresias
+                                            else {"type": "reply", "reply": {"id": "SUB_INICIAR_8990", "title": "💖 Suscribir Mascota"}}
+                                        ),
                                         {"type": "reply", "reply": {"id": "BTN_TRIAJE_CITA", "title": "🩺 Agendar Consulta"}},
                                         {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}}
                                     ]
@@ -6887,6 +7276,73 @@ def get_public_whatsapp_flow_banner_png(slug: str, db: Session = Depends(get_db)
         content=png_bytes,
         media_type="image/png",
         headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/api/v1/covet/whatsapp/cards/{slug}/{step}.png")
+def get_public_whatsapp_step_card_png(slug: str, step: str, db: Session = Depends(get_db)):
+    """
+    Sirve la imagen PNG personalizada por paso (`membresia`, `cuidados-conejo`, `welcome`)
+    correspondiente a la veterinaria (`dra-daniela-alcazar` o fallback corporativo multi-tenant).
+    """
+    clean_slug = (slug or "").strip().lower()
+    clean_step = (step or "welcome").strip().lower()
+    if clean_step == "welcome":
+        return get_public_whatsapp_flow_banner_png(clean_slug, db=db)
+
+    profile_key = "daniela" if clean_slug in ("dra-daniela-alcazar", "daniela-alcazar", "daniela") else "default"
+    filename = WHATSAPP_STEP_CARD_FILES.get(profile_key, {}).get(clean_step)
+    if filename:
+        card_path = BANNERS_DIR / filename
+        if card_path.exists():
+            return Response(
+                content=card_path.read_bytes(),
+                media_type="image/png",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+    return get_public_whatsapp_flow_banner_png(clean_slug, db=db)
+
+
+@app.get("/api/v1/covet/whatsapp/carnet/{slug}.pdf")
+def get_public_whatsapp_carnet_pdf(
+    slug: str,
+    tutor: str = Query(default="Tutor(a) CoVet"),
+    paciente: str = Query(default="Copito (Ejemplo)"),
+    especie: str = Query(default="Conejo"),
+    folio: str = Query(default="COVET-2026-DEMO"),
+    vacuna: str = Query(default="Mixomatosis / Control Anual"),
+    desparasitacion: str = Query(default="Control preventivo cada 3 meses"),
+    db: Session = Depends(get_db),
+):
+    """Genera y sirve el Carné Clínico Veterinario en PDF listo para envío nativo por WhatsApp."""
+    clean_slug = (slug or "dra-daniela-alcazar").strip().lower()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clean_slug)
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+    nombre_doctora = (
+        (marca.nombre_fantasia if marca else None)
+        or (tenant_cfg or {}).get("nombre_doctora")
+        or "Dra. Daniela Alcázar"
+    )
+    subtitulo = (tenant_cfg or {}).get("subtitulo_servicio") or "Medicina Veterinaria Preventiva y Exóticos"
+    pdf_bytes = _build_clinical_carnet_pdf_bytes(
+        clinica_slug=clean_slug,
+        nombre_doctora=nombre_doctora,
+        subtitulo=subtitulo,
+        tutor_nombre=tutor,
+        paciente_nombre=paciente,
+        especie=especie,
+        folio=folio,
+        vacuna=vacuna,
+        desparasitacion=desparasitacion,
+    )
+    safe_name = "".join(c for c in clean_slug if c.isalnum() or c in ("-", "_")) or "covet"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Carnet_{safe_name}.pdf"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
