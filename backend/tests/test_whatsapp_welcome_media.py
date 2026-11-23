@@ -1,0 +1,134 @@
+import datetime
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import BackgroundTasks
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import main as m  # noqa: E402
+
+
+class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
+    def test_greeting_recognition_variants(self):
+        """Saludos y variantes de menú deben disparar el banner; preguntas clínicas no."""
+        positive_cases = [
+            "Hola",
+            "holaaa!!",
+            "holi",
+            "HOLA DOCTORA",
+            "Buenas",
+            "Buenos días",
+            "buen dia",
+            "Buenas tardes!",
+            "Buenas noches",
+            "Hola, qué tal?",
+            "saludos",
+            "menú",
+            "inicio",
+            "Hola Dra. Daniela Alcázar, quiero activar mi ficha y recibir mi receta por WhatsApp",
+        ]
+        for txt in positive_cases:
+            self.assertTrue(
+                m._is_greeting_or_menu_text(txt),
+                f"Debe reconocerse como saludo: {txt!r}",
+            )
+
+        negative_cases = [
+            "Hola, ¿qué puede comer mi conejo?",
+            "Hola, mi perro está vomitando baba blanca",
+            "Hola, ¿dónde queda la clínica?",
+            "¿Qué vacunas necesita mi perro?",
+            "¿Cuánto cuesta el plan mensual?",
+        ]
+        for txt in negative_cases:
+            self.assertFalse(
+                m._is_greeting_or_menu_text(txt),
+                f"No debe capturarse como saludo simple: {txt!r}",
+            )
+
+    def test_welcome_sequence_always_banner_then_list_even_within_cooldown(self):
+        """Con force_banner=True, siempre envía primero imagen (media_id) y luego lista a los 4s."""
+        t = m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+        recent_now = datetime.datetime.utcnow()
+        ctx = {"banner_shown_at": {"dra-daniela-alcazar": recent_now.isoformat()}}
+        bg = BackgroundTasks()
+        sent_order = []
+
+        def fake_send(to, payload, **kwargs):
+            sent_order.append(payload.get("type"))
+            return {"dispatched_to_meta": True, "payload": payload}
+
+        with (
+            patch.object(m, "_get_or_upload_wa_banner_media_id", return_value="meta_media_999"),
+            patch.object(m, "send_whatsapp_cloud_message", side_effect=fake_send),
+        ):
+            dispatches = m.dispatch_wa_welcome_sequence_for_session(
+                raw_from="56958083908",
+                profile_name="Sasha",
+                tenant_cfg=t,
+                db=None,
+                session_is_new=False,
+                previous_updated_at=recent_now,
+                session_ctx=ctx,
+                incoming_phone_number_id="",
+                background_tasks=bg,
+                now=recent_now,
+                force_banner=True,
+            )
+
+        self.assertEqual(len(dispatches), 2)
+        self.assertEqual(sent_order, ["image"])
+        self.assertEqual(dispatches[0]["payload"]["type"], "image")
+        self.assertEqual(dispatches[0]["payload"]["image"]["id"], "meta_media_999")
+        self.assertEqual(dispatches[1]["payload"]["type"], "interactive")
+        self.assertEqual(dispatches[1]["payload"]["interactive"]["type"], "list")
+        self.assertEqual(dispatches[1]["scheduled_after_seconds"], 4.0)
+        self.assertEqual(len(bg.tasks), 1)
+
+    def test_media_cache_eviction_and_link_fallback(self):
+        """Si un media_id en caché falla al enviar, debe invalidar caché y reintentar por link HTTPS."""
+        t = m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+        m._WA_MEDIA_CACHE.clear()
+        m._WA_MEDIA_CACHE["pid:banner:dra-daniela-alcazar:abc"] = ("stale_media_id", time.time())
+        bg = BackgroundTasks()
+        calls = []
+
+        def fake_send(to, payload, **kwargs):
+            img = payload.get("image") or {}
+            calls.append(dict(img))
+            if img.get("id") == "stale_media_id":
+                return {"dispatched_to_meta": False, "status_code": 400, "payload": payload}
+            return {"dispatched_to_meta": True, "status_code": 200, "payload": payload}
+
+        with (
+            patch.object(m, "_get_or_upload_wa_banner_media_id", return_value="stale_media_id"),
+            patch.object(m, "send_whatsapp_cloud_message", side_effect=fake_send),
+        ):
+            dispatches = m.dispatch_wa_welcome_sequence_for_session(
+                raw_from="56958083908",
+                profile_name="Sasha",
+                tenant_cfg=t,
+                db=None,
+                session_is_new=True,
+                previous_updated_at=None,
+                session_ctx={},
+                incoming_phone_number_id="",
+                background_tasks=bg,
+                force_banner=True,
+            )
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].get("id"), "stale_media_id")
+        self.assertTrue(calls[1].get("link", "").startswith("https://"))
+        self.assertNotIn("pid:banner:dra-daniela-alcazar:abc", m._WA_MEDIA_CACHE)
+        self.assertTrue(dispatches[0]["dispatched_to_meta"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4265,6 +4265,7 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
     if marca.flow_banner_url:
         base_tenant["flow_banner_url"] = marca.flow_banner_url
     WHATSAPP_VET_TENANTS[clean_slug] = base_tenant
+    _invalidate_wa_media_cache(f"banner:{clean_slug}")
     ensure_starter_edu_cards_for_clinic(db, clean_slug)
     logger.info(f"[White-Label] Marca '{clean_slug}' guardada (DPA: {marca.dpa_aceptado}).")
     return {
@@ -5794,7 +5795,79 @@ def build_wa_main_menu_for_session(
     )
 
 
-_WA_BANNER_MEDIA_CACHE: Dict[str, str] = {}
+_WA_MEDIA_CACHE: Dict[str, Tuple[str, float]] = {}
+_WA_MEDIA_CACHE_TTL_SECONDS = 20 * 86400  # Meta conserva media 30 días; renovamos a los 20
+
+
+def _invalidate_wa_media_cache(prefix_fragment: str) -> None:
+    """Invalida entradas cacheadas de Meta /media cuando cambia un banner, firma o lámina."""
+    frag = (prefix_fragment or "").strip()
+    if not frag:
+        return
+    for key in list(_WA_MEDIA_CACHE.keys()):
+        if frag in key:
+            _WA_MEDIA_CACHE.pop(key, None)
+
+
+def _get_or_upload_wa_media_id(
+    raw_bytes: bytes,
+    mime_type: str,
+    filename: str,
+    cache_namespace: str,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    incoming_phone_number_id: Optional[str] = None,
+    normalize_png_rgb: bool = False,
+) -> Optional[str]:
+    """
+    Sube bytes de imagen/PDF directo a Meta `/media` y cachea `(media_id, ts)` por 20 días
+    para entregas instantáneas sin latencia ni bloqueos de descarga externa.
+    """
+    if not raw_bytes:
+        return None
+    active_tenant = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    env_phone_id, env_token = _get_active_whatsapp_credentials()
+    effective_phone_id = active_tenant.get("phone_number_id") or incoming_phone_number_id or env_phone_id
+    effective_token = active_tenant.get("access_token") or env_token
+    if not effective_phone_id or not effective_token:
+        return None
+
+    import hashlib, io
+    upload_bytes = raw_bytes
+    if normalize_png_rgb and mime_type == "image/png":
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        upload_bytes = buf.getvalue()
+
+    digest = hashlib.sha256(upload_bytes).hexdigest()[:16]
+    cache_key = f"{effective_phone_id}:{cache_namespace}:{digest}"
+    now_ts = time.time()
+    cached = _WA_MEDIA_CACHE.get(cache_key)
+    if cached and (now_ts - cached[1]) < _WA_MEDIA_CACHE_TTL_SECONDS:
+        return cached[0]
+    if cached:
+        _WA_MEDIA_CACHE.pop(cache_key, None)
+
+    try:
+        url = f"https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{effective_phone_id}/media"
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                url,
+                headers={"Authorization": f"Bearer {effective_token}"},
+                data={"messaging_product": "whatsapp", "type": mime_type},
+                files={"file": (filename, upload_bytes, mime_type)},
+            )
+        if resp.status_code in (200, 201):
+            media_id = str((resp.json() or {}).get("id") or "").strip()
+            if media_id:
+                _WA_MEDIA_CACHE[cache_key] = (media_id, now_ts)
+                logger.info(f"[WhatsApp Media] Subido {cache_namespace}: media_id={media_id}")
+                return media_id
+        logger.warning(f"[WhatsApp Media] Upload {cache_namespace} falló ({resp.status_code}): {resp.text[:300]}")
+    except Exception as exc:
+        logger.warning(f"[WhatsApp Media] Error subiendo {cache_namespace}: {exc}")
+    return None
 
 
 def _get_or_upload_wa_banner_media_id(
@@ -5803,52 +5876,24 @@ def _get_or_upload_wa_banner_media_id(
     tenant_cfg: Optional[Dict[str, Any]] = None,
     incoming_phone_number_id: Optional[str] = None,
 ) -> Optional[str]:
-    """
-    Sube el banner PNG (RGB) directo a Meta `/media` y cachea el `media_id` en memoria
-    para que el envío del banner sea instantáneo y sin demoras ni fallos de descarga externa.
-    """
+    """Obtiene o sube el banner PNG (RGB) del doctor a Meta `/media`."""
     active_tenant = tenant_cfg or WHATSAPP_VET_TENANTS.get(clinica_slug) or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
-    env_phone_id, env_token = _get_active_whatsapp_credentials()
-    effective_phone_id = active_tenant.get("phone_number_id") or incoming_phone_number_id or env_phone_id
-    effective_token = active_tenant.get("access_token") or env_token
-    if not effective_phone_id or not effective_token:
-        return None
-
     banner_b64 = get_tenant_flow_banner(clinica_slug, db=db)
     if not banner_b64:
         return None
-
-    import hashlib, io
-    from PIL import Image
-    digest = hashlib.sha256(banner_b64.encode("ascii", errors="ignore")).hexdigest()[:16]
-    cache_key = f"{effective_phone_id}:{clinica_slug}:{digest}"
-    if cache_key in _WA_BANNER_MEDIA_CACHE:
-        return _WA_BANNER_MEDIA_CACHE[cache_key]
-
     try:
         raw_bytes = base64.b64decode(banner_b64)
-        im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        buf = io.BytesIO()
-        im.save(buf, format="PNG", optimize=True)
-        png_bytes = buf.getvalue()
-        url = f"https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{effective_phone_id}/media"
-        with httpx.Client(timeout=15.0) as client:
-            resp = client.post(
-                url,
-                headers={"Authorization": f"Bearer {effective_token}"},
-                data={"messaging_product": "whatsapp", "type": "image/png"},
-                files={"file": (f"{clinica_slug}_banner.png", png_bytes, "image/png")},
-            )
-        if resp.status_code in (200, 201):
-            media_id = str((resp.json() or {}).get("id") or "").strip()
-            if media_id:
-                _WA_BANNER_MEDIA_CACHE[cache_key] = media_id
-                logger.info(f"[WhatsApp Media] Banner subido para {clinica_slug}: media_id={media_id}")
-                return media_id
-        logger.warning(f"[WhatsApp Media] Upload falló ({resp.status_code}): {resp.text[:300]}")
-    except Exception as exc:
-        logger.warning(f"[WhatsApp Media] Error subiendo banner {clinica_slug}: {exc}")
-    return None
+    except Exception:
+        return None
+    return _get_or_upload_wa_media_id(
+        raw_bytes=raw_bytes,
+        mime_type="image/png",
+        filename=f"{clinica_slug}_banner.png",
+        cache_namespace=f"banner:{clinica_slug}",
+        tenant_cfg=active_tenant,
+        incoming_phone_number_id=incoming_phone_number_id,
+        normalize_png_rgb=True,
+    )
 
 
 def build_wa_welcome_banner_image_message(
@@ -6034,11 +6079,9 @@ def dispatch_wa_welcome_sequence_for_session(
                 tenant_cfg=tenant_cfg,
                 incoming_phone_number_id=incoming_phone_number_id,
             )
-            # Si el media_id hubiera caducado en caché, reintentar con link HTTPS
+            # Si el media_id hubiera caducado en caché, invalidar y reintentar con link HTTPS
             if banner_media_id and not banner_dispatch.get("dispatched_to_meta") and banner_url:
-                for k in list(_WA_BANNER_MEDIA_CACHE.keys()):
-                    if f":{clinica_slug}:" in k:
-                        _WA_BANNER_MEDIA_CACHE.pop(k, None)
+                _invalidate_wa_media_cache(f"banner:{clinica_slug}")
                 fallback_banner_msg = build_wa_welcome_banner_image_message(
                     profile_name=profile_name,
                     tenant_cfg=tenant_cfg,
@@ -6071,6 +6114,10 @@ def dispatch_wa_welcome_sequence_for_session(
                     }
                 )
                 return dispatches
+            # Respaldo síncrono si no hay BackgroundTasks en llamadas directas con Meta activo
+            env_pid, env_tok = _get_active_whatsapp_credentials()
+            if banner_dispatch.get("dispatched_to_meta") and (tenant_cfg.get("access_token") or env_tok):
+                time.sleep(2.5)
 
     dispatches.append(
         send_whatsapp_cloud_message(
@@ -9342,7 +9389,7 @@ def _resolve_marca_for_fiche(db: Session, fiche: MedicalFicheDB, vet: Optional[s
     return marca, (marca.slug if marca else (target_slug or "dra-daniela-alcazar"))
 
 
-@app.get("/api/v1/covet/fiches/{task_id}/receta.pdf")
+@app.api_route("/api/v1/covet/fiches/{task_id}/receta.pdf", methods=["GET", "HEAD"])
 def descargar_receta_medica_binaria_pdf(
     task_id: uuid.UUID,
     vet: Optional[str] = None,
@@ -9660,7 +9707,7 @@ def _render_card_png_on_demand(db: Session, card: DoctorEducationalCardDB) -> by
     return png_bytes
 
 
-@app.get("/api/v1/covet/educacion/cards/{card_id}.png")
+@app.api_route("/api/v1/covet/educacion/cards/{card_id}.png", methods=["GET", "HEAD"])
 def obtener_lamina_educativa_png(card_id: int, db: Session = Depends(get_db)):
     card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
     if not card:
@@ -10028,20 +10075,38 @@ def _handle_educational_card_match(
         ]
 
     img_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/educacion/cards/{matched_card.id}.png"
-    return [
-        send_whatsapp_cloud_message(
+    caption_txt = f"🌸 *{matched_card.titulo}* — {matched_card.firma_texto or tenant_cfg['nombre_doctora']}"
+    png_bytes = (
+        base64.b64decode(_clean_flow_base64(matched_card.image_base64))
+        if matched_card.image_base64
+        else _render_card_png_on_demand(db, matched_card)
+    )
+    card_media_id = _get_or_upload_wa_media_id(
+        raw_bytes=png_bytes,
+        mime_type="image/png",
+        filename=f"lamina_{matched_card.id}.png",
+        cache_namespace=f"edu:{clinica_slug}:{matched_card.id}",
+        tenant_cfg=tenant_cfg,
+        incoming_phone_number_id=incoming_phone_id,
+        normalize_png_rgb=True,
+    )
+    image_payload: Dict[str, Any] = {"id": card_media_id} if card_media_id else {"link": img_url}
+    image_payload["caption"] = caption_txt
+    res = send_whatsapp_cloud_message(
+        raw_from,
+        {"type": "image", "image": image_payload},
+        tenant_cfg=tenant_cfg,
+        incoming_phone_number_id=incoming_phone_id,
+    )
+    if card_media_id and not res.get("dispatched_to_meta"):
+        _invalidate_wa_media_cache(f"edu:{clinica_slug}:{matched_card.id}")
+        res = send_whatsapp_cloud_message(
             raw_from,
-            {
-                "type": "image",
-                "image": {
-                    "link": img_url,
-                    "caption": f"🌸 *{matched_card.titulo}* — {matched_card.firma_texto or tenant_cfg['nombre_doctora']}",
-                },
-            },
+            {"type": "image", "image": {"link": img_url, "caption": caption_txt}},
             tenant_cfg=tenant_cfg,
             incoming_phone_number_id=incoming_phone_id,
         )
-    ]
+    return [res]
 
 
 
