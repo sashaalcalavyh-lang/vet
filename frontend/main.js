@@ -437,6 +437,9 @@ function activateVetView() {
   if (typeof loadVetMembershipsList === 'function') {
     loadVetMembershipsList();
   }
+  if (typeof loadClinicalRemindersList === 'function') {
+    loadClinicalRemindersList();
+  }
 }
 
 btnModeClient.addEventListener('click', () => switchMainMode('client'));
@@ -1552,9 +1555,173 @@ function fillSoapFormFields(fiche) {
   }
   reviewTranscriptRaw.textContent = fiche.texto_transcrito_original || 'Sin transcripción literal.';
 
+  currentSoapReminders = Array.isArray(json.recordatorios_sugeridos)
+    ? json.recordatorios_sugeridos.map(r => ({
+        titulo: r.titulo || '',
+        tipo: r.tipo || 'CONTROL',
+        detalle_clinico: r.detalle_clinico || '',
+        dias_desde_hoy: r.dias_desde_hoy !== undefined && r.dias_desde_hoy !== null ? r.dias_desde_hoy : (r.frecuencia_horas ? 0 : 8),
+        frecuencia_horas: r.frecuencia_horas || null,
+        duracion_dias: r.duracion_dias || null,
+        requiere_confirmar_dias: Boolean(r.frecuencia_horas && (!r.duracion_dias || r.duracion_dias <= 0)),
+        es_medicion: Boolean(r.es_medicion),
+        activo: r.activo !== false
+      }))
+    : [];
+  renderSoapRemindersEditor();
+
   setTimeout(() => {
     document.querySelectorAll('.glass-textarea.auto-resize').forEach(autoResizeTextarea);
   }, 50);
+}
+
+let currentSoapReminders = [];
+let bypassReminderPreviewOnce = false;
+
+const soapRemindersListEl = document.getElementById('soap-reminders-list');
+const btnAddSoapReminder = document.getElementById('btn-add-soap-reminder');
+const modalReminderPreview = document.getElementById('modal-reminder-preview');
+const reminderPreviewIntro = document.getElementById('reminder-preview-intro');
+const reminderPreviewItems = document.getElementById('reminder-preview-items');
+const btnApproveReminderPreview = document.getElementById('btn-approve-reminder-preview');
+const btnEditReminderPreview = document.getElementById('btn-edit-reminder-preview');
+const btnEditReminderPreviewX = document.getElementById('btn-edit-reminder-preview-x');
+
+function renderSoapRemindersEditor() {
+  if (!soapRemindersListEl) return;
+  if (!currentSoapReminders.length) {
+    soapRemindersListEl.innerHTML = `<p style="margin:0; font-size:0.84rem; color:var(--text-dim);">Sin recordatorios configurados para esta ficha. Usa <strong>+ Agregar recordatorio</strong> si deseas programar vacunas, desparasitación o controles.</p>`;
+    return;
+  }
+
+  soapRemindersListEl.innerHTML = currentSoapReminders.map((r, idx) => {
+    const isInterval = Boolean(r.frecuencia_horas && r.frecuencia_horas > 0);
+    const missingDays = Boolean(r.activo && isInterval && (!r.duracion_dias || r.duracion_dias <= 0));
+    const daysBorder = missingDays ? '2px solid #ef4444; background: rgba(239,68,68,0.08)' : '1px solid var(--glass-border, rgba(148,163,184,0.3))';
+    return `
+      <div class="glass-panel" data-rem-idx="${idx}" style="padding:0.75rem; border:1px solid ${missingDays ? 'rgba(239,68,68,0.65)' : 'rgba(233,30,99,0.22)'}; border-radius:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+          <label style="display:flex; align-items:center; gap:0.4rem; font-weight:700; font-size:0.88rem; cursor:pointer;">
+            <input type="checkbox" class="rem-field-activo" ${r.activo ? 'checked' : ''}> Activo
+          </label>
+          <select class="rem-field-tipo" style="padding:0.25rem 0.45rem; border-radius:6px;">
+            <option value="MEDICION" ${r.tipo === 'MEDICION' ? 'selected' : ''}>🩺 Medición (ej. Glucosa)</option>
+            <option value="MEDICAMENTO" ${r.tipo === 'MEDICAMENTO' ? 'selected' : ''}>💊 Medicamento / Remedio</option>
+            <option value="VACUNA" ${r.tipo === 'VACUNA' ? 'selected' : ''}>💉 Próxima Vacuna</option>
+            <option value="DESPARASITACION" ${r.tipo === 'DESPARASITACION' ? 'selected' : ''}>🐛 Desparasitación</option>
+            <option value="CONTROL" ${!['MEDICION','MEDICAMENTO','VACUNA','DESPARASITACION'].includes(r.tipo) ? 'selected' : ''}>📅 Control / Otro</option>
+          </select>
+          <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.82rem; cursor:pointer;">
+            <input type="checkbox" class="rem-field-medicion" ${r.es_medicion ? 'checked' : ''}> Pedir valor al tutor
+          </label>
+          <button type="button" class="btn-rem-remove" style="background:none; border:none; color:#ef4444; font-weight:700; cursor:pointer;">🗑️ Quitar</button>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:0.5rem;">
+          <div>
+            <label style="font-size:0.78rem; color:var(--text-dim);">Título del recordatorio</label>
+            <input type="text" class="rem-field-titulo" value="${escapeHtml(r.titulo)}" placeholder="Ej: Medir glucosa a Salem" style="width:100%; padding:0.4rem; border-radius:6px;">
+          </div>
+          <div>
+            <label style="font-size:0.78rem; color:var(--text-dim);">Nota clínica / indicación</label>
+            <input type="text" class="rem-field-detalle" value="${escapeHtml(r.detalle_clinico)}" placeholder="Ej: Hoy marcó 240 mg/dL" style="width:100%; padding:0.4rem; border-radius:6px;">
+          </div>
+          <div>
+            <label style="font-size:0.78rem; color:var(--text-dim);">Programación</label>
+            <select class="rem-field-mode" style="width:100%; padding:0.4rem; border-radius:6px;">
+              <option value="DAYS" ${!isInterval ? 'selected' : ''}>En N días (09:30 Chile)</option>
+              <option value="HOURS" ${isInterval ? 'selected' : ''}>Repetir cada X horas</option>
+            </select>
+          </div>
+          ${!isInterval ? `
+            <div>
+              <label style="font-size:0.78rem; color:var(--text-dim);">¿Dentro de cuántos días? (09:30)</label>
+              <input type="number" min="1" max="730" class="rem-field-dias-hoy" value="${r.dias_desde_hoy || 8}" style="width:100%; padding:0.4rem; border-radius:6px;">
+            </div>
+          ` : `
+            <div>
+              <label style="font-size:0.78rem; color:var(--text-dim);">Cada cuántas horas</label>
+              <input type="number" min="1" max="168" class="rem-field-freq-h" value="${r.frecuencia_horas || 6}" style="width:100%; padding:0.4rem; border-radius:6px;">
+            </div>
+            <div>
+              <label style="font-size:0.78rem; color:${missingDays ? '#ef4444; font-weight:700' : 'var(--text-dim)'};">
+                ${missingDays ? '⚠️ ¿Por cuántos días? (Obligatorio)' : '¿Por cuántos días?'}
+              </label>
+              <input type="number" min="1" max="90" class="rem-field-dur-dias" value="${r.duracion_dias || ''}" placeholder="Ej: 3" style="width:100%; padding:0.4rem; border-radius:6px; border:${daysBorder};">
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  soapRemindersListEl.querySelectorAll('[data-rem-idx]').forEach(card => {
+    const idx = parseInt(card.getAttribute('data-rem-idx'), 10);
+    const r = currentSoapReminders[idx];
+    if (!r) return;
+    card.querySelector('.rem-field-activo')?.addEventListener('change', e => { r.activo = e.target.checked; renderSoapRemindersEditor(); });
+    card.querySelector('.rem-field-tipo')?.addEventListener('change', e => {
+      r.tipo = e.target.value;
+      if (r.tipo === 'MEDICION') r.es_medicion = true;
+      renderSoapRemindersEditor();
+    });
+    card.querySelector('.rem-field-medicion')?.addEventListener('change', e => { r.es_medicion = e.target.checked; });
+    card.querySelector('.rem-field-titulo')?.addEventListener('input', e => { r.titulo = e.target.value; });
+    card.querySelector('.rem-field-detalle')?.addEventListener('input', e => { r.detalle_clinico = e.target.value; });
+    card.querySelector('.rem-field-mode')?.addEventListener('change', e => {
+      if (e.target.value === 'HOURS') {
+        r.frecuencia_horas = r.frecuencia_horas || 6;
+        r.dias_desde_hoy = 0;
+      } else {
+        r.frecuencia_horas = null;
+        r.duracion_dias = null;
+        r.dias_desde_hoy = r.dias_desde_hoy && r.dias_desde_hoy > 0 ? r.dias_desde_hoy : 8;
+      }
+      renderSoapRemindersEditor();
+    });
+    card.querySelector('.rem-field-dias-hoy')?.addEventListener('input', e => { r.dias_desde_hoy = parseInt(e.target.value, 10) || 1; });
+    card.querySelector('.rem-field-freq-h')?.addEventListener('input', e => { r.frecuencia_horas = parseInt(e.target.value, 10) || 6; });
+    card.querySelector('.rem-field-dur-dias')?.addEventListener('input', e => {
+      const val = parseInt(e.target.value, 10);
+      r.duracion_dias = val > 0 ? val : null;
+      r.requiere_confirmar_dias = !r.duracion_dias;
+    });
+    card.querySelector('.btn-rem-remove')?.addEventListener('click', () => {
+      currentSoapReminders.splice(idx, 1);
+      renderSoapRemindersEditor();
+    });
+  });
+}
+
+if (btnAddSoapReminder) {
+  btnAddSoapReminder.addEventListener('click', () => {
+    const petName = reviewPacienteNombre?.value?.trim() || 'la mascota';
+    currentSoapReminders.push({
+      titulo: `Control clínico de ${petName}`,
+      tipo: 'CONTROL',
+      detalle_clinico: '',
+      dias_desde_hoy: 8,
+      frecuencia_horas: null,
+      duracion_dias: null,
+      requiere_confirmar_dias: false,
+      es_medicion: false,
+      activo: true
+    });
+    renderSoapRemindersEditor();
+  });
+}
+
+function closeReminderPreviewModal() {
+  if (modalReminderPreview) modalReminderPreview.classList.add('hidden');
+}
+if (btnEditReminderPreview) btnEditReminderPreview.addEventListener('click', closeReminderPreviewModal);
+if (btnEditReminderPreviewX) btnEditReminderPreviewX.addEventListener('click', closeReminderPreviewModal);
+if (btnApproveReminderPreview) {
+  btnApproveReminderPreview.addEventListener('click', () => {
+    closeReminderPreviewModal();
+    bypassReminderPreviewOnce = true;
+    formSoapReview.requestSubmit ? formSoapReview.requestSubmit() : formSoapReview.dispatchEvent(new Event('submit', { cancelable: true }));
+  });
 }
 
 function populateReviewForm(fiche) {
@@ -1679,6 +1846,46 @@ formSoapReview.addEventListener('submit', async (e) => {
   else if (/^569\d{8}$/.test(rawTel)) rawTel = `+${rawTel}`;
 
   const consentPresencial = document.getElementById('review-consent-presencial')?.checked ?? true;
+  const activeReminders = currentSoapReminders
+    .filter(r => r.activo && (r.titulo || '').trim())
+    .map(r => ({
+      ...r,
+      titulo: (r.titulo || '').trim(),
+      detalle_clinico: (r.detalle_clinico || '').trim(),
+      requiere_confirmar_dias: Boolean(r.frecuencia_horas && (!r.duracion_dias || r.duracion_dias <= 0))
+    }));
+
+  const missingDaysReminder = activeReminders.find(r => r.frecuencia_horas && (!r.duracion_dias || r.duracion_dias <= 0));
+  if (missingDaysReminder) {
+    renderSoapRemindersEditor();
+    showToast(`⚠️ Indica por cuántos días se repetirá "${missingDaysReminder.titulo}" (cada ${missingDaysReminder.frecuencia_horas}h) antes de guardar.`, 'warning');
+    return;
+  }
+
+  if (activeReminders.length > 0 && !bypassReminderPreviewOnce && modalReminderPreview && reminderPreviewItems) {
+    const petName = reviewPacienteNombre.value.trim() || 'la mascota';
+    const tutorName = reviewTutorNombre.value.trim() || 'Tutor(a)';
+    if (reminderPreviewIntro) {
+      reminderPreviewIntro.innerHTML = consentPresencial
+        ? `Se activarán <strong>${activeReminders.length}</strong> recordatorio(s) para <strong>${escapeHtml(petName)}</strong> (Tutor: ${escapeHtml(tutorName)}):`
+        : `⚠️ <strong>Ley 21.719:</strong> El tutor no autorizó WhatsApp; los recordatorios quedarán <strong>bloqueados</strong> sin enviarse.`;
+    }
+    reminderPreviewItems.innerHTML = activeReminders.map(r => {
+      const schedLabel = r.frecuencia_horas
+        ? `Cada <strong>${r.frecuencia_horas} horas</strong> durante <strong>${r.duracion_dias} día(s)</strong> (${Math.max(1, Math.floor((r.duracion_dias * 24) / r.frecuencia_horas))} avisos)`
+        : `En <strong>${r.dias_desde_hoy || 1} día(s)</strong> a las <strong>09:30 hrs (Chile)</strong>`;
+      return `
+        <div style="padding:0.65rem 0.8rem; border-radius:8px; border:1px solid rgba(233,30,99,0.28); background:rgba(233,30,99,0.06);">
+          <div style="font-weight:700;">🔔 ${escapeHtml(r.titulo)} <small style="opacity:0.8;">(${escapeHtml(r.tipo)})</small></div>
+          <div style="font-size:0.84rem; margin-top:0.2rem;">${schedLabel}</div>
+          ${r.detalle_clinico ? `<div style="font-size:0.82rem; color:var(--text-dim); margin-top:0.15rem;">📝 ${escapeHtml(r.detalle_clinico)}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+    modalReminderPreview.classList.remove('hidden');
+    return;
+  }
+  bypassReminderPreviewOnce = false;
 
   const payload = {
     tutor_nombre: reviewTutorNombre.value.trim(),
@@ -1694,7 +1901,8 @@ formSoapReview.addEventListener('submit', async (e) => {
     plan_terapeutico: reviewPlanTerapeutico.value.trim(),
     proximos_pasos: reviewProximosPasos.value.trim(),
     resumen_amigable_tutor: reviewResumenAmigable ? reviewResumenAmigable.value.trim() : '',
-    consentimiento_tutor_presencial: consentPresencial
+    consentimiento_tutor_presencial: consentPresencial,
+    recordatorios_sugeridos: activeReminders
   };
 
   btnConfirmSoap.disabled = true;
@@ -1769,6 +1977,9 @@ formSoapReview.addEventListener('submit', async (e) => {
     if (modalSuccess) modalSuccess.classList.remove('hidden');
 
     loadAppointmentsData();
+    if (typeof loadClinicalRemindersList === 'function') {
+      loadClinicalRemindersList();
+    }
     loadFichesHistory();
   } catch (err) {
     showToast(`Error al confirmar: ${err.message}`, 'error');
@@ -2242,6 +2453,9 @@ if (appointmentForm) {
       showToast('Cita guardada en PostgreSQL', 'success');
       appointmentForm.reset();
       loadAppointmentsData();
+    if (typeof loadClinicalRemindersList === 'function') {
+      loadClinicalRemindersList();
+    }
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -2253,6 +2467,9 @@ if (appointmentForm) {
 if (btnRefresh) {
   btnRefresh.addEventListener('click', () => {
     loadAppointmentsData();
+    if (typeof loadClinicalRemindersList === 'function') {
+      loadClinicalRemindersList();
+    }
     checkHealth();
     showToast('Agenda sincronizada con PostgreSQL', 'info');
   });
@@ -3536,6 +3753,121 @@ if (btnRefreshMemberships) {
   btnRefreshMemberships.addEventListener('click', () => {
     loadVetMembershipsList();
     showToast('Suscriptores de Membresía Cuidado Continuo actualizados.', 'info');
+  });
+}
+
+const vetRemindersList = document.getElementById('vet-reminders-list');
+const btnRefreshReminders = document.getElementById('btn-refresh-reminders');
+
+async function loadClinicalRemindersList() {
+  if (!vetRemindersList) return;
+  try {
+    const slugQuery = activeVetSlug ? `?clinica_slug=${encodeURIComponent(activeVetSlug)}&limit=40` : '?limit=40';
+    const res = await fetch(`${API_BASE}/api/v1/covet/recordatorios${slugQuery}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const list = Array.isArray(data.recordatorios) ? data.recordatorios : [];
+
+    if (!list.length) {
+      vetRemindersList.innerHTML = `<p style="font-size:0.86rem; color:var(--text-dim);">Aún no hay recordatorios programados para este perfil médico. Se crean automáticamente al confirmar una ficha con recordatorios dictados o agregados.</p>`;
+      return;
+    }
+
+    vetRemindersList.innerHTML = list.map(rem => {
+      const badgeColor = rem.estado === 'ESPERANDO_MANUAL'
+        ? 'rgba(245,158,11,0.16); color:#d97706'
+        : rem.estado === 'COMPLETADO' || rem.estado === 'ENVIADO'
+        ? 'rgba(16,185,129,0.16); color:#059669'
+        : rem.estado === 'BLOQUEADO_LEY21719' || rem.estado === 'PAUSADO'
+        ? 'rgba(239,68,68,0.14); color:#dc2626'
+        : 'rgba(233,30,99,0.14); color:#e91e63';
+      const statusLabel = rem.estado === 'ESPERANDO_MANUAL'
+        ? '🟡 Bandeja $0 (>24h sin chat)'
+        : rem.estado === 'BLOQUEADO_LEY21719'
+        ? '🔒 Bloqueado Ley 21.719'
+        : rem.within_24h
+        ? `🟢 ${rem.estado} (Auto 24h)`
+        : `📅 ${rem.estado}`;
+      const freqLabel = rem.frecuencia_horas
+        ? `Cada ${rem.frecuencia_horas}h • Dosis ${rem.dosis_enviadas}/${rem.total_dosis}`
+        : `Hora Chile 09:30`;
+
+      return `
+        <div class="appointment-item" style="border-left: 4px solid ${rem.estado === 'ESPERANDO_MANUAL' ? '#f59e0b' : '#e91e63'};">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+            <div>
+              <strong>🔔 ${escapeHtml(rem.titulo)}</strong>
+              <small style="margin-left:0.35rem;">🐾 ${escapeHtml(rem.paciente_nombre)} (${escapeHtml(rem.tutor_nombre)} · ${escapeHtml(rem.tutor_telefono)})</small>
+            </div>
+            <span class="cita-status-tag" style="background:${badgeColor};">${statusLabel}</span>
+          </div>
+          <div style="font-size:0.83rem; margin:0.35rem 0;">
+            ⏰ <strong>Próximo envío:</strong> ${escapeHtml(rem.proximo_envio_chile || '--')} (${freqLabel})
+            ${rem.detalle_clinico ? ` &nbsp;|&nbsp; 📝 ${escapeHtml(rem.detalle_clinico)}` : ''}
+          </div>
+          ${rem.valor_registrado ? `<div style="font-size:0.83rem; color:#059669; font-weight:700; margin-bottom:0.35rem;">📊 Tutor anotó: "${escapeHtml(rem.valor_registrado)}"</div>` : ''}
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-top:0.35rem;">
+            <a href="${escapeHtml(rem.wa_me_url)}" target="_blank" rel="noopener noreferrer" class="btn-action-small"
+              style="text-decoration:none; padding:0.3rem 0.6rem; border-radius:6px; background:rgba(37,211,102,0.16); color:#15803d; font-weight:700; font-size:0.8rem;">
+              📲 Enviar por mi WhatsApp ($0)
+            </a>
+            ${rem.estado === 'ESPERANDO_MANUAL' ? `
+              <button type="button" class="btn-rem-manual-done" data-rem-id="${rem.id}"
+                style="padding:0.3rem 0.6rem; border-radius:6px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.12); color:#047857; font-weight:700; font-size:0.8rem; cursor:pointer;">
+                ✅ Marcar enviado
+              </button>
+            ` : ''}
+            ${rem.within_24h && rem.estado !== 'COMPLETADO' && rem.estado !== 'BLOQUEADO_LEY21719' ? `
+              <button type="button" class="btn-rem-retry-auto" data-rem-id="${rem.id}"
+                style="padding:0.3rem 0.6rem; border-radius:6px; border:1px solid rgba(233,30,99,0.35); background:rgba(233,30,99,0.12); color:#e91e63; font-weight:700; font-size:0.8rem; cursor:pointer;">
+                ⚡ Enviar por Bot ahora
+              </button>
+            ` : ''}
+            ${rem.estado !== 'COMPLETADO' && rem.estado !== 'BLOQUEADO_LEY21719' ? `
+              <button type="button" class="btn-rem-toggle-pause" data-rem-id="${rem.id}" data-next-state="${rem.estado === 'PAUSADO' ? 'PENDIENTE' : 'PAUSADO'}"
+                style="padding:0.3rem 0.6rem; border-radius:6px; border:1px solid rgba(148,163,184,0.4); background:transparent; color:inherit; font-size:0.8rem; cursor:pointer;">
+                ${rem.estado === 'PAUSADO' ? '▶️ Reactivar' : '⏸ Pausar'}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    vetRemindersList.querySelectorAll('.btn-rem-manual-done').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/mark-manual-sent`, { method: 'POST' });
+        loadClinicalRemindersList();
+        showToast('Recordatorio marcado como enviado manualmente.', 'success');
+      });
+    });
+    vetRemindersList.querySelectorAll('.btn-rem-retry-auto').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const r = await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/retry-auto`, { method: 'POST' });
+        const d = await r.json();
+        loadClinicalRemindersList();
+        showToast(`Estado envío bot: ${d.status}`, 'info');
+      });
+    });
+    vetRemindersList.querySelectorAll('.btn-rem-toggle-pause').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ estado: btn.dataset.nextState })
+        });
+        loadClinicalRemindersList();
+      });
+    });
+  } catch (err) {
+    vetRemindersList.innerHTML = `<div class="empty-state"><p>Error cargando recordatorios: ${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+if (btnRefreshReminders) {
+  btnRefreshReminders.addEventListener('click', () => {
+    loadClinicalRemindersList();
+    showToast('Bandeja de recordatorios actualizada.', 'info');
   });
 }
 

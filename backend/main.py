@@ -20,7 +20,8 @@ import base64
 import subprocess
 import asyncio
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode
+from zoneinfo import ZoneInfo
 from typing import List, Optional, Any, Dict, Union, Tuple
 from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, UploadFile, File, Form, Header, Request, Query
 from fastapi.concurrency import run_in_threadpool
@@ -352,6 +353,41 @@ class WhatsAppSessionDB(Base):
     profile_name = Column(String(120), nullable=True)
     current_step = Column(String(50), default="MAIN_MENU")
     context_json = Column(JSONB, default=dict)
+    last_inbound_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ClinicalReminderDB(Base):
+    """
+    Recordatorios clínicos programados desde la ficha SOAP o manualmente por el médico
+    (vacunas, desparasitación, mediciones como glucosa cada X horas o en N días a las 09:30 Chile).
+    """
+    __tablename__ = "clinical_reminders"
+    id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    tutor_id = Column(Integer, ForeignKey("tutores.id"), nullable=True)
+    paciente_id = Column(Integer, ForeignKey("pacientes.id"), nullable=True)
+    fiche_id = Column(PG_UUID(as_uuid=True), ForeignKey("medical_fiches.id"), nullable=True, index=True)
+    tutor_nombre = Column(String(100), nullable=False, default="Tutor(a)")
+    tutor_telefono = Column(String(30), nullable=False, index=True)
+    paciente_nombre = Column(String(80), nullable=False)
+    especie = Column(String(40), nullable=True, default="Mascota")
+    tipo = Column(String(30), nullable=False, default="CONTROL")
+    titulo = Column(String(140), nullable=False)
+    detalle_clinico = Column(Text, nullable=True)
+    es_medicion = Column(Boolean, default=False)
+    valor_registrado = Column(Text, nullable=True)
+    frecuencia_horas = Column(Integer, nullable=True)
+    duracion_dias = Column(Integer, nullable=True)
+    total_dosis = Column(Integer, default=1)
+    dosis_enviadas = Column(Integer, default=0)
+    proximo_envio_utc = Column(DateTime, nullable=False, index=True)
+    hora_chile_objetivo = Column(String(8), default="09:30")
+    estado = Column(String(30), nullable=False, default="PENDIENTE", index=True)
+    delivery_mode = Column(String(30), nullable=False, default="AUTO_24H")
+    ultimo_envio_utc = Column(DateTime, nullable=True)
+    ultima_confirmacion_tutor_utc = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
@@ -468,9 +504,45 @@ def run_safe_migrations(engine_instance):
                     profile_name VARCHAR(120),
                     current_step VARCHAR(50) DEFAULT 'MAIN_MENU',
                     context_json JSONB DEFAULT '{}'::jsonb,
+                    last_inbound_at TIMESTAMP,
                     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 );
             """))
+            conn.execute(text("ALTER TABLE whatsapp_sessions ADD COLUMN IF NOT EXISTS last_inbound_at TIMESTAMP;"))
+
+            # Tabla de recordatorios clínicos automáticos y bandeja $0
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS clinical_reminders (
+                    id SERIAL PRIMARY KEY,
+                    clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar',
+                    tutor_id INTEGER REFERENCES tutores(id),
+                    paciente_id INTEGER REFERENCES pacientes(id),
+                    fiche_id UUID REFERENCES medical_fiches(id),
+                    tutor_nombre VARCHAR(100) NOT NULL DEFAULT 'Tutor(a)',
+                    tutor_telefono VARCHAR(30) NOT NULL,
+                    paciente_nombre VARCHAR(80) NOT NULL,
+                    especie VARCHAR(40) DEFAULT 'Mascota',
+                    tipo VARCHAR(30) NOT NULL DEFAULT 'CONTROL',
+                    titulo VARCHAR(140) NOT NULL,
+                    detalle_clinico TEXT,
+                    es_medicion BOOLEAN DEFAULT FALSE,
+                    valor_registrado TEXT,
+                    frecuencia_horas INTEGER,
+                    duracion_dias INTEGER,
+                    total_dosis INTEGER DEFAULT 1,
+                    dosis_enviadas INTEGER DEFAULT 0,
+                    proximo_envio_utc TIMESTAMP NOT NULL,
+                    hora_chile_objetivo VARCHAR(8) DEFAULT '09:30',
+                    estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
+                    delivery_mode VARCHAR(30) NOT NULL DEFAULT 'AUTO_24H',
+                    ultimo_envio_utc TIMESTAMP,
+                    ultima_confirmacion_tutor_utc TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_estado_due ON clinical_reminders (estado, proximo_envio_utc);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_clinica ON clinical_reminders (clinica_slug);"))
 
             # Función segura para supresión en cascada atómica (Ley 21.719: Tutores + Fichas + Citas)
             conn.execute(text("""
@@ -1122,6 +1194,46 @@ class SOAPFicheSchema(BaseModel):
         default=True,
         description="Confirmación del veterinario de que el tutor autorizó en consulta el registro clínico digital y envío de su receta por WhatsApp (Ley 21.719)"
     )
+    recordatorios_sugeridos: List["SOAPReminderCandidateSchema"] = Field(
+        default_factory=list,
+        description=(
+            "Recordatorios clínicos detectados en el dictado (próxima vacuna, desparasitación, "
+            "medición de glucosa en N días o tratamiento cada X horas). Vacío si no se mencionó ninguno."
+        )
+    )
+
+
+class SOAPReminderCandidateSchema(BaseModel):
+    titulo: str = Field(..., max_length=140, description="Acción breve para el tutor, ej: 'Medir glucosa a Salem' o 'Vacuna Óctuple'")
+    tipo: str = Field(default="CONTROL", description="VACUNA, DESPARASITACION, MEDICAMENTO, MEDICION, CONTROL o TRATAMIENTO")
+    detalle_clinico: str = Field(default="", description="Contexto clínico breve, ej: 'Hoy marcó 240 mg/dL'")
+    dias_desde_hoy: Optional[int] = Field(
+        default=None,
+        description="Días futuros desde hoy para un recordatorio de fecha única (ej: 8 para 'dentro de 8 días'). Usar 0 si inicia hoy cada X horas."
+    )
+    frecuencia_horas: Optional[int] = Field(
+        default=None,
+        description="Intervalo en horas si es repetitivo (ej: 6 para 'cada 6 horas'). Null si es de fecha única."
+    )
+    duracion_dias: Optional[int] = Field(
+        default=None,
+        description=(
+            "Cantidad de días que dura el recordatorio repetitivo cada X horas. "
+            "OBLIGATORIO dejar en null si el médico NO indicó por cuántos días."
+        )
+    )
+    requiere_confirmar_dias: bool = Field(
+        default=False,
+        description="True si tiene frecuencia_horas pero el dictado omitió la duración en días."
+    )
+    es_medicion: bool = Field(
+        default=False,
+        description="True si implica medir o registrar un dato numérico/observación (ej. glucosa, temperatura)."
+    )
+    activo: bool = Field(default=True)
+
+
+SOAPFicheSchema.model_rebuild()
 
 
 class SOAPMultiFicheEnvelope(BaseModel):
@@ -1212,6 +1324,11 @@ def extract_multi_soap_from_transcript(transcript_text: str, cita_context_str: s
         "separado e independiente para cada una dentro de la lista `fichas` (compartiendo `tutor_nombre` y `tutor_telefono` si son del mismo dueño). "
         "REGLA DE RESUMEN AMIGABLE: En el campo `resumen_amigable_tutor`, redacta un párrafo cálido, claro y en lenguaje cotidiano "
         "(sin tecnicismos complejos) para que el dueño entienda qué tiene su mascota y cómo darle su tratamiento en casa. "
+        "REGLA DE RECORDATORIOS CLÍNICOS: Si el dictado indica activar un recordatorio (ej. próxima vacuna, desparasitación, "
+        "'activar recordatorio para medir glucosa dentro de 8 días', 'dar antibiótico cada 6 horas'), agrégalo en `recordatorios_sugeridos`. "
+        "Si es una medición clínica (glucosa, temperatura, frecuencia), marca `es_medicion: true`. "
+        "Si es repetitivo cada X horas (`frecuencia_horas`) y el doctor NO especificó cuántos días dura, deja `duracion_dias: null` "
+        "y `requiere_confirmar_dias: true` (JAMÁS inventes los días de duración). "
         "Respeta la terminología farmacológica veterinaria chilena en el bloque SOAP y NUNCA inventes dosis ni constantes vitales que no hayan sido dictadas "
         "(si un dato no se mencionó, coloca 'No especificado en dictado')."
     )
@@ -1313,6 +1430,10 @@ def extract_multi_soap_from_transcript(transcript_text: str, cita_context_str: s
         if idx == 0 and defaults.get("peso_kg") and not item.get("peso_kg"):
             item["peso_kg"] = defaults["peso_kg"]
         soap_obj = ensure_friendly_tutor_summary(SOAPFicheSchema(**item))
+        for cand in soap_obj.recordatorios_sugeridos:
+            cand.requiere_confirmar_dias = bool(
+                cand.frecuencia_horas and (not cand.duracion_dias or cand.duracion_dias <= 0)
+            )
         validated_list.append(soap_obj)
 
     return validated_list
@@ -1643,7 +1764,10 @@ def on_startup():
     threading.Thread(
         target=n8n_retry_loop, args=(_n8n_stop_event,), name="n8n-retry", daemon=True
     ).start()
-    logger.info(f"[Startup] Pool DB {DB_POOL_SIZE}+{DB_MAX_OVERFLOW} | LLM concurrencia {LLM_MAX_CONCURRENCY} | n8n retry cada {N8N_RETRY_INTERVAL_S}s")
+    threading.Thread(
+        target=_clinical_reminder_loop, args=(_n8n_stop_event,), name="clinical-reminder-loop", daemon=True
+    ).start()
+    logger.info(f"[Startup] Pool DB {DB_POOL_SIZE}+{DB_MAX_OVERFLOW} | LLM concurrencia {LLM_MAX_CONCURRENCY} | n8n retry cada {N8N_RETRY_INTERVAL_S}s | Recordatorios 24h/Chile activos")
 
 
 @app.on_event("shutdown")
@@ -2040,6 +2164,19 @@ def confirmar_y_enviar_ficha(
         if meta_key in prev_json:
             new_json[meta_key] = prev_json[meta_key]
 
+    # Validar recordatorios dictados/agregados antes de guardar
+    active_reminders = [r for r in (payload.recordatorios_sugeridos or []) if r.activo]
+    for r_cand in active_reminders:
+        if r_cand.frecuencia_horas and r_cand.frecuencia_horas > 0:
+            if not r_cand.duracion_dias or r_cand.duracion_dias <= 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"El recordatorio '{r_cand.titulo}' (cada {r_cand.frecuencia_horas}h) "
+                        "requiere indicar por cuántos días se repetirá antes de guardar."
+                    ),
+                )
+
     fiche.tutor_id = tutor.id
     fiche.paciente_id = paciente.id
     fiche.json_estructurado = new_json
@@ -2047,6 +2184,23 @@ def confirmar_y_enviar_ficha(
     fiche.n8n_intentos = 0
     fiche.n8n_ultimo_intento = None
     db.commit()
+
+    clinica_slug_ficha = "dra-daniela-alcazar"
+    if fiche.cita_id:
+        cita_ref = db.query(CitaDB).filter(CitaDB.id == fiche.cita_id).first()
+        if cita_ref and cita_ref.clinica_slug:
+            clinica_slug_ficha = cita_ref.clinica_slug
+
+    recordatorios_creados = sync_reminders_for_confirmed_fiche(
+        db=db,
+        fiche=fiche,
+        tutor=tutor,
+        paciente=paciente,
+        reminders=active_reminders,
+        clinica_slug=clinica_slug_ficha,
+        consent_ok=bool(payload.consentimiento_tutor_presencial and tutor.activo_whatsapp is not False),
+        now_utc=now,
+    )
 
     # 4. Disparo a n8n con tolerancia a fallos: si falla, queda en la cola de reintentos automáticos
     n8n_dispatched, n8n_error = dispatch_fiche_to_n8n(db, fiche)
@@ -2057,7 +2211,8 @@ def confirmar_y_enviar_ficha(
         "fiche_id": str(fiche.id),
         "paciente_id": paciente.id,
         "paciente_nombre": paciente.nombre,
-        "tutor_nombre": tutor.nombre
+        "tutor_nombre": tutor.nombre,
+        "recordatorios_count": len(recordatorios_creados),
     })
 
     if n8n_dispatched:
@@ -2077,6 +2232,7 @@ def confirmar_y_enviar_ficha(
         "n8n_dispatched": n8n_dispatched,
         "n8n_detail": n8n_error,
         "receta_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta-pdf",
+        "recordatorios_creados": recordatorios_creados,
         "message": message
     }
 
@@ -5930,7 +6086,7 @@ def build_wa_schedule_list_message(
             "action": {
                 "button": "Ver Horarios",
                 "sections": [
-                    {"title": "Horas Exactas Disponibles", "rows": rows_exact},
+                    {"title": "Horas Disponibles", "rows": rows_exact},
                     {"title": "Ventanas Flexibles", "rows": rows_windows}
                 ]
             }
@@ -6317,6 +6473,7 @@ def handle_meta_whatsapp_webhook(
                     profile_name=profile_name,
                     current_step="MAIN_MENU",
                     context_json={},
+                    last_inbound_at=ahora,
                     updated_at=ahora
                 )
                 db.add(session_row)
@@ -6324,10 +6481,40 @@ def handle_meta_whatsapp_webhook(
                 db.refresh(session_row)
             else:
                 previous_updated_at = session_row.updated_at
+                session_row.last_inbound_at = ahora
+                db.commit()
 
             ctx = dict(session_row.context_json) if isinstance(session_row.context_json, dict) else {}
             step = session_row.current_step or "MAIN_MENU"
             lower_text = user_text.lower().strip()
+
+            # =========================================================
+            # RECORDATORIOS CLÍNICOS: RESPUESTAS INTERACTIVAS DEL TUTOR
+            # =========================================================
+            tenant_for_rem = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
+            if (
+                action_id.startswith("REM_DONE_")
+                or action_id.startswith("REM_BOOK_")
+                or action_id.startswith("REM_SNOOZE_ASK_")
+                or action_id.startswith("REM_SNOOZE_AT_")
+                or (step == "AWAITING_REMINDER_READING" and user_text and not action_id and not lower_text.startswith("/"))
+            ):
+                rem_dispatches = handle_whatsapp_reminder_interaction(
+                    db=db,
+                    raw_from=raw_from,
+                    clean_phone=clean_phone,
+                    profile_name=profile_name,
+                    action_id=action_id,
+                    user_text=user_text,
+                    session_row=session_row,
+                    ctx=ctx,
+                    step=step,
+                    tenant_cfg=tenant_for_rem,
+                    incoming_phone_id=incoming_phone_id,
+                    ahora=ahora,
+                )
+                outbound_dispatches.extend(rem_dispatches)
+                continue
 
             # =========================================================
             # COMANDOS DE DESARROLLADOR (/modo daniela | /modo vet2 | /banner)
@@ -7572,6 +7759,727 @@ def handle_whatsapp_flow_webhook(payload: Dict[str, Any], db: Session = Depends(
         return PlainTextResponse(content=encrypted_b64, status_code=200)
 
     return _build_flow_screen_response(payload, db=db)
+
+
+# =============================================================
+# 18. RECORDATORIOS CLÍNICOS AUTÓNOMOS (VENTANA 24H + BANDEJA $0)
+# =============================================================
+
+class ManualReminderCreateRequest(BaseModel):
+    clinica_slug: str = Field(default="dra-daniela-alcazar")
+    tutor_nombre: str = Field(default="Tutor(a)", max_length=100)
+    tutor_telefono: str = Field(..., min_length=8, max_length=30)
+    paciente_nombre: str = Field(..., min_length=1, max_length=80)
+    especie: str = Field(default="Mascota", max_length=40)
+    tipo: str = Field(default="CONTROL", max_length=30)
+    titulo: str = Field(..., min_length=2, max_length=140)
+    detalle_clinico: str = Field(default="")
+    dias_desde_hoy: Optional[int] = Field(default=1, ge=0, le=730)
+    frecuencia_horas: Optional[int] = Field(default=None, ge=1, le=168)
+    duracion_dias: Optional[int] = Field(default=None, ge=1, le=90)
+    es_medicion: bool = Field(default=False)
+
+
+class ReminderPatchRequest(BaseModel):
+    estado: Optional[str] = Field(default=None)
+    duracion_dias: Optional[int] = Field(default=None, ge=1, le=90)
+    valor_registrado: Optional[str] = Field(default=None, max_length=200)
+
+
+def _get_chile_tz():
+    try:
+        return ZoneInfo("America/Santiago")
+    except Exception:
+        return datetime.timezone(datetime.timedelta(hours=-3))
+
+
+def _utc_to_chile_str(dt_utc: Optional[datetime.datetime]) -> Optional[str]:
+    if not dt_utc:
+        return None
+    chile_dt = dt_utc.replace(tzinfo=datetime.timezone.utc).astimezone(_get_chile_tz())
+    return chile_dt.strftime("%d-%m-%Y %H:%M")
+
+
+def compute_next_reminder_utc(
+    dias_desde_hoy: Optional[int],
+    frecuencia_horas: Optional[int],
+    now_utc: Optional[datetime.datetime] = None,
+) -> datetime.datetime:
+    """
+    Calcula el próximo envío en UTC:
+    - Si tiene `frecuencia_horas` (ej. cada 6h), parte tras `frecuencia_horas` desde ahora.
+    - Si es de días futuros (ej. en 8 días, vacunas), agenda a las 09:30 AM hora Chile.
+    """
+    base_now = now_utc or datetime.datetime.utcnow()
+    if frecuencia_horas and frecuencia_horas > 0:
+        return base_now + datetime.timedelta(hours=int(frecuencia_horas))
+
+    dias = max(1, int(dias_desde_hoy or 1))
+    chile_tz = _get_chile_tz()
+    now_chile = base_now.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+    target_chile = (now_chile + datetime.timedelta(days=dias)).replace(
+        hour=9, minute=30, second=0, microsecond=0
+    )
+    return target_chile.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _serialize_reminder(rem: ClinicalReminderDB, within_24h: bool = False) -> Dict[str, Any]:
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(rem.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    return {
+        "id": rem.id,
+        "clinica_slug": rem.clinica_slug,
+        "fiche_id": str(rem.fiche_id) if rem.fiche_id else None,
+        "tutor_nombre": rem.tutor_nombre,
+        "tutor_telefono": rem.tutor_telefono,
+        "paciente_nombre": rem.paciente_nombre,
+        "especie": rem.especie,
+        "tipo": rem.tipo,
+        "titulo": rem.titulo,
+        "detalle_clinico": rem.detalle_clinico or "",
+        "es_medicion": bool(rem.es_medicion),
+        "valor_registrado": rem.valor_registrado,
+        "frecuencia_horas": rem.frecuencia_horas,
+        "duracion_dias": rem.duracion_dias,
+        "total_dosis": rem.total_dosis,
+        "dosis_enviadas": rem.dosis_enviadas,
+        "proximo_envio_utc": rem.proximo_envio_utc.isoformat() if rem.proximo_envio_utc else None,
+        "proximo_envio_chile": _utc_to_chile_str(rem.proximo_envio_utc),
+        "hora_chile_objetivo": rem.hora_chile_objetivo or "09:30",
+        "estado": rem.estado,
+        "delivery_mode": rem.delivery_mode,
+        "within_24h": within_24h,
+        "wa_me_url": _build_reminder_wa_me_url(rem, tenant_cfg),
+        "ultimo_envio_chile": _utc_to_chile_str(rem.ultimo_envio_utc),
+        "ultima_confirmacion_chile": _utc_to_chile_str(rem.ultima_confirmacion_tutor_utc),
+    }
+
+
+def _build_reminder_wa_me_url(rem: ClinicalReminderDB, tenant_cfg: Dict[str, Any]) -> str:
+    digits = "".join(ch for ch in str(rem.tutor_telefono or "") if ch.isdigit())
+    doc = tenant_cfg.get("nombre_doctora", "CoVet")
+    detalle_line = f"\n📌 Detalle: {rem.detalle_clinico}" if rem.detalle_clinico else ""
+    msg = (
+        f"Hola {rem.tutor_nombre}, te saluda *{doc}*.\n\n"
+        f"🔔 Recordatorio para *{rem.paciente_nombre}*: *{rem.titulo}*.{detalle_line}\n\n"
+        "Cuéntanos cuando quede listo o si necesitas agendar un control."
+    )
+    return f"https://wa.me/{digits}?{urlencode({'text': msg})}" if digits else f"https://wa.me/?{urlencode({'text': msg})}"
+
+
+def sync_reminders_for_confirmed_fiche(
+    db: Session,
+    fiche: MedicalFicheDB,
+    tutor: TutorDB,
+    paciente: PacienteDB,
+    reminders: List[SOAPReminderCandidateSchema],
+    clinica_slug: str,
+    consent_ok: bool,
+    now_utc: datetime.datetime,
+) -> List[Dict[str, Any]]:
+    """Persiste los recordatorios aprobados al confirmar una ficha clínica respetando Ley 21.719."""
+    db.query(ClinicalReminderDB).filter(
+        ClinicalReminderDB.fiche_id == fiche.id,
+        ClinicalReminderDB.estado.in_(["PENDIENTE", "ESPERANDO_MANUAL"]),
+    ).delete(synchronize_session=False)
+
+    created: List[Dict[str, Any]] = []
+    clean_phone = normalizar_telefono_cl(tutor.telefono) or tutor.telefono.strip()
+    within_24h, _ = _is_within_24h_whatsapp_window(db, clean_phone, now_utc)
+
+    for r in reminders:
+        freq = int(r.frecuencia_horas) if r.frecuencia_horas and r.frecuencia_horas > 0 else None
+        dur = int(r.duracion_dias) if freq and r.duracion_dias and r.duracion_dias > 0 else None
+        total_dosis = max(1, (dur * 24) // freq) if (freq and dur) else 1
+        next_utc = compute_next_reminder_utc(r.dias_desde_hoy, freq, now_utc=now_utc)
+        rem = ClinicalReminderDB(
+            clinica_slug=clinica_slug,
+            tutor_id=tutor.id,
+            paciente_id=paciente.id,
+            fiche_id=fiche.id,
+            tutor_nombre=tutor.nombre,
+            tutor_telefono=clean_phone,
+            paciente_nombre=paciente.nombre,
+            especie=paciente.especie,
+            tipo=(r.tipo or "CONTROL").upper()[:30],
+            titulo=r.titulo.strip()[:140],
+            detalle_clinico=(r.detalle_clinico or "").strip(),
+            es_medicion=bool(r.es_medicion),
+            frecuencia_horas=freq,
+            duracion_dias=dur,
+            total_dosis=total_dosis,
+            dosis_enviadas=0,
+            proximo_envio_utc=next_utc,
+            hora_chile_objetivo="09:30" if not freq else f"cada {freq}h",
+            estado="PENDIENTE" if consent_ok else "BLOQUEADO_LEY21719",
+            delivery_mode="AUTO_24H" if consent_ok else "PAUSADO",
+            created_at=now_utc,
+            updated_at=now_utc,
+        )
+        db.add(rem)
+        db.flush()
+        created.append(_serialize_reminder(rem, within_24h=within_24h))
+
+    db.commit()
+    return created
+
+
+def _is_within_24h_whatsapp_window(
+    db: Session,
+    telefono: str,
+    now_utc: Optional[datetime.datetime] = None,
+) -> Tuple[bool, Optional[datetime.datetime]]:
+    clean_phone = normalizar_telefono_cl(telefono) or (telefono or "").strip()
+    if not clean_phone:
+        return False, None
+    sess = db.query(WhatsAppSessionDB).filter(WhatsAppSessionDB.telefono == clean_phone).first()
+    if not sess:
+        return False, None
+    ref_dt = sess.last_inbound_at or sess.updated_at
+    if not ref_dt:
+        return False, None
+    if ref_dt.tzinfo is not None:
+        ref_dt = ref_dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    current_now = now_utc or datetime.datetime.utcnow()
+    return (current_now - ref_dt) < datetime.timedelta(hours=23, minutes=55), ref_dt
+
+
+def _short_doctor_first_name(nombre_doctora: str) -> str:
+    tokens = [tok for tok in (nombre_doctora or "Doctora").replace("Dra.", "").replace("Dr.", "").split() if tok]
+    return tokens[0][:14] if tokens else "Doctora"
+
+
+def build_wa_reminder_list_message(
+    reminder: ClinicalReminderDB,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Construye el mensaje de recordatorio clínico con Lista Desplegable Interactiva:
+    1) ✅ Listo / Registrado
+    2) 📅 Agendar con [Doctor]
+    3) 🕒 Recuérdame más tarde
+    4) 💖 Plan Cuidado Continuo
+    """
+    t = tenant_cfg or WHATSAPP_VET_TENANTS.get(reminder.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    short_doc = _short_doctor_first_name(t["nombre_doctora"])
+    p_mem = format_clp(t.get("precio_membresia_clp", 8990))
+    detalle_txt = f"\n📝 *Nota clínica:* {reminder.detalle_clinico}" if reminder.detalle_clinico else ""
+    dosis_txt = (
+        f"\n🔁 *Seguimiento:* Toma {reminder.dosis_enviadas + 1} de {reminder.total_dosis} (cada {reminder.frecuencia_horas}h)"
+        if reminder.frecuencia_horas
+        else ""
+    )
+    body_text = (
+        f"🔔 *Recordatorio Clínico — {t['nombre_doctora']}*\n\n"
+        f"🐾 *Paciente:* {reminder.paciente_nombre} ({reminder.especie or 'Mascota'})\n"
+        f"📌 *Indicación:* {reminder.titulo}"
+        f"{detalle_txt}"
+        f"{dosis_txt}\n\n"
+        "Toca *📋 Responder* para confirmar o elegir qué necesitas 👇"
+    )[:1020]
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "list",
+            "header": {
+                "type": "text",
+                "text": f"🔔 Recordatorio: {reminder.paciente_nombre[:35]}"[:60],
+            },
+            "body": {"text": body_text},
+            "footer": {"text": f"{t['nombre_doctora'][:36]} • Seguimiento 24/7"},
+            "action": {
+                "button": "📋 Responder",
+                "sections": [
+                    {
+                        "title": "Opciones del Aviso",
+                        "rows": [
+                            {
+                                "id": f"REM_DONE_{reminder.id}",
+                                "title": "✅ Listo / Registrado",
+                                "description": (
+                                    "Confirmar y anotar resultado en su ficha"
+                                    if reminder.es_medicion
+                                    else "Marcar como realizado hoy"
+                                )[:72],
+                            },
+                            {
+                                "id": f"REM_BOOK_{reminder.id}",
+                                "title": f"📅 Agendar con {short_doc}"[:24],
+                                "description": "Ver horas disponibles en agenda",
+                            },
+                            {
+                                "id": f"REM_SNOOZE_ASK_{reminder.id}",
+                                "title": "🕒 Recuérdame más tarde",
+                                "description": "Elegir otro horario dentro del mismo día",
+                            },
+                            {
+                                "id": "BTN_MEMBRESIA_8990",
+                                "title": f"💖 Plan Cuidado {p_mem}"[:24],
+                                "description": "Vacunas anuales + 1 domicilio gratis",
+                            },
+                        ],
+                    }
+                ],
+            },
+        },
+    }
+
+
+def build_wa_reminder_snooze_list_message(
+    reminder: ClinicalReminderDB,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    now_utc: Optional[datetime.datetime] = None,
+) -> Dict[str, Any]:
+    """Genera opciones de horario disponibles DENTRO DEL MISMO DÍA (hora Chile) para posponer."""
+    t = tenant_cfg or WHATSAPP_VET_TENANTS.get(reminder.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    chile_tz = _get_chile_tz()
+    base_utc = now_utc or datetime.datetime.utcnow()
+    now_chile = base_utc.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+
+    candidates: List[datetime.datetime] = []
+    for delta_h in (1, 2, 4):
+        cand = now_chile + datetime.timedelta(hours=delta_h)
+        if cand.date() == now_chile.date() and (cand.hour < 23 or (cand.hour == 23 and cand.minute <= 45)):
+            candidates.append(cand.replace(second=0, microsecond=0))
+
+    for fixed_h in (14, 18, 21):
+        fixed_dt = now_chile.replace(hour=fixed_h, minute=0, second=0, microsecond=0)
+        if fixed_dt > now_chile + datetime.timedelta(minutes=20):
+            candidates.append(fixed_dt)
+
+    if not candidates:
+        candidates.append(min(
+            now_chile + datetime.timedelta(minutes=30),
+            now_chile.replace(hour=23, minute=55, second=0, microsecond=0),
+        ))
+
+    seen_hhmm = set()
+    rows = []
+    for dt in sorted(candidates):
+        hhmm = dt.strftime("%H%M")
+        if hhmm in seen_hhmm:
+            continue
+        seen_hhmm.add(hhmm)
+        label_hm = dt.strftime("%H:%M")
+        rows.append({
+            "id": f"REM_SNOOZE_AT_{reminder.id}_{hhmm}",
+            "title": f"🕒 Hoy a las {label_hm} hrs",
+            "description": f"Volver a recordar '{reminder.titulo[:36]}' hoy",
+        })
+        if len(rows) >= 5:
+            break
+
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "list",
+            "header": {"type": "text", "text": "🕒 ¿A qué hora te recordamos hoy?"},
+            "body": {
+                "text": (
+                    f"Elige en qué horario de *hoy* quieres volver a recibir el recordatorio de "
+                    f"*{reminder.paciente_nombre}* ({reminder.titulo}):"
+                )[:1020]
+            },
+            "footer": {"text": f"{t['nombre_doctora'][:36]} • Horario Chile"},
+            "action": {
+                "button": "Elegir Horario",
+                "sections": [{"title": "Horarios disponibles hoy", "rows": rows}],
+            },
+        },
+    }
+
+
+def _dispatch_single_clinical_reminder(
+    db: Session,
+    rem: ClinicalReminderDB,
+    now_utc: datetime.datetime,
+) -> str:
+    """Despacha un recordatorio pendiente respetando Ley 21.719 y ventana gratuita 24h."""
+    if rem.tutor_id:
+        tutor = db.query(TutorDB).filter(TutorDB.id == rem.tutor_id).first()
+        if tutor and tutor.activo_whatsapp is False:
+            rem.estado = "BLOQUEADO_LEY21719"
+            rem.delivery_mode = "PAUSADO"
+            rem.updated_at = now_utc
+            db.commit()
+            return "BLOQUEADO_LEY21719"
+
+    within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
+    if not within_24h:
+        rem.estado = "ESPERANDO_MANUAL"
+        rem.delivery_mode = "MANUAL_BANDEJA"
+        rem.updated_at = now_utc
+        db.commit()
+        return "ESPERANDO_MANUAL"
+
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(rem.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    msg_payload = build_wa_reminder_list_message(rem, tenant_cfg)
+    res = send_whatsapp_cloud_message(rem.tutor_telefono, msg_payload, tenant_cfg=tenant_cfg)
+
+    if res.get("dispatched_to_meta") or res.get("mode") == "SANDBOX_READY":
+        rem.dosis_enviadas = int(rem.dosis_enviadas or 0) + 1
+        rem.ultimo_envio_utc = now_utc
+        rem.delivery_mode = "AUTO_24H"
+        rem.updated_at = now_utc
+        if rem.frecuencia_horas and rem.dosis_enviadas < int(rem.total_dosis or 1):
+            rem.proximo_envio_utc = now_utc + datetime.timedelta(hours=int(rem.frecuencia_horas))
+            rem.estado = "PENDIENTE"
+        else:
+            rem.estado = "ENVIADO"
+        db.commit()
+        return rem.estado
+
+    rem.estado = "ESPERANDO_MANUAL"
+    rem.delivery_mode = "MANUAL_BANDEJA"
+    rem.updated_at = now_utc
+    db.commit()
+    return "ESPERANDO_MANUAL"
+
+
+def _process_due_clinical_reminders(db: Session, now_utc: Optional[datetime.datetime] = None) -> int:
+    current_now = now_utc or datetime.datetime.utcnow()
+    due_items = (
+        db.query(ClinicalReminderDB)
+        .filter(
+            ClinicalReminderDB.estado == "PENDIENTE",
+            ClinicalReminderDB.proximo_envio_utc <= current_now,
+        )
+        .order_by(ClinicalReminderDB.proximo_envio_utc.asc())
+        .limit(20)
+        .all()
+    )
+    processed = 0
+    for rem in due_items:
+        try:
+            _dispatch_single_clinical_reminder(db, rem, current_now)
+            processed += 1
+        except Exception as exc:
+            logger.error(f"[ClinicalReminders] Error procesando recordatorio #{rem.id}: {exc}")
+            db.rollback()
+    return processed
+
+
+def _clinical_reminder_loop(stop_event: threading.Event) -> None:
+    while not stop_event.wait(45):
+        db = SessionLocal()
+        try:
+            _process_due_clinical_reminders(db)
+        except Exception as exc:
+            logger.warning(f"[ClinicalReminders] Error en ciclo background: {exc}")
+        finally:
+            db.close()
+
+
+def _advance_reminder_on_manual_action(rem: ClinicalReminderDB, now_utc: datetime.datetime) -> None:
+    rem.dosis_enviadas = int(rem.dosis_enviadas or 0) + 1
+    rem.ultimo_envio_utc = now_utc
+    rem.updated_at = now_utc
+    if rem.frecuencia_horas and rem.dosis_enviadas < int(rem.total_dosis or 1):
+        rem.proximo_envio_utc = now_utc + datetime.timedelta(hours=int(rem.frecuencia_horas))
+        rem.estado = "PENDIENTE"
+    else:
+        rem.estado = "COMPLETADO"
+
+
+def handle_whatsapp_reminder_interaction(
+    db: Session,
+    raw_from: str,
+    clean_phone: str,
+    profile_name: str,
+    action_id: str,
+    user_text: str,
+    session_row: WhatsAppSessionDB,
+    ctx: Dict[str, Any],
+    step: str,
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+    ahora: datetime.datetime,
+) -> List[Dict[str, Any]]:
+    """Procesa las 4 respuestas del tutor ante un recordatorio clínico y anotación de mediciones."""
+    dispatches: List[Dict[str, Any]] = []
+
+    # Captura valor numérico / nota tras marcar ✅ Listo / Registrado en una medición
+    if step == "AWAITING_REMINDER_READING" and user_text and not action_id:
+        rem_id = ctx.pop("active_reminder_id", None)
+        rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first() if rem_id else None
+        if rem:
+            rem.valor_registrado = user_text.strip()[:200]
+            rem.updated_at = ahora
+        session_row.context_json = dict(ctx)
+        session_row.current_step = "MAIN_MENU"
+        session_row.updated_at = ahora
+        db.commit()
+        dispatches.append(
+            send_whatsapp_cloud_message(
+                raw_from,
+                {
+                    "type": "text",
+                    "text": {
+                        "body": (
+                            f"📝 ¡Dato guardado en la ficha de *{rem.paciente_nombre if rem else 'tu mascota'}*!\n\n"
+                            f"• *Registro:* `{user_text.strip()[:120]}`\n"
+                            f"• *Revisado para:* *{tenant_cfg['nombre_doctora']}*"
+                        )
+                    },
+                },
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        )
+        return dispatches
+
+    def _get_rem(prefix: str) -> Optional[ClinicalReminderDB]:
+        raw_id = action_id.replace(prefix, "", 1).split("_", 1)[0]
+        return db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == int(raw_id)).first() if raw_id.isdigit() else None
+
+    if action_id.startswith("REM_DONE_"):
+        rem = _get_rem("REM_DONE_")
+        if not rem:
+            return []
+        rem.ultima_confirmacion_tutor_utc = ahora
+        rem.updated_at = ahora
+        if not rem.frecuencia_horas or int(rem.dosis_enviadas or 0) >= int(rem.total_dosis or 1):
+            rem.estado = "COMPLETADO"
+        if rem.es_medicion:
+            ctx["active_reminder_id"] = rem.id
+            session_row.context_json = dict(ctx)
+            session_row.current_step = "AWAITING_REMINDER_READING"
+            msg_body = (
+                f"✅ ¡Registrado para *{rem.paciente_nombre}*!\n\n"
+                "Si quieres dejar anotado cuánto marcó o algún comentario (ej. *\"Marcó 180\"*), "
+                "escríbelo aquí y queda guardado directo en su ficha."
+            )
+        else:
+            session_row.current_step = "MAIN_MENU"
+            msg_body = (
+                f"✅ ¡Excelente, *{profile_name}*! Confirmamos *{rem.titulo}* para *{rem.paciente_nombre}*.\n\n"
+                "Queda registrado en su historial clínico 24/7."
+            )
+        session_row.updated_at = ahora
+        db.commit()
+        dispatches.append(
+            send_whatsapp_cloud_message(
+                raw_from,
+                {"type": "text", "text": {"body": msg_body}},
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        )
+        return dispatches
+
+    if action_id.startswith("REM_BOOK_"):
+        rem = _get_rem("REM_BOOK_")
+        if rem:
+            ctx["triage_paciente"] = rem.paciente_nombre
+            ctx["triage_especie"] = rem.especie or "Canino"
+            ctx["triage_motivo"] = f"Control por recordatorio: {rem.titulo}"
+        ctx["triage_modalidad"] = "DOMICILIO"
+        session_row.context_json = dict(ctx)
+        session_row.current_step = "AWAITING_SLOT_SELECTION"
+        session_row.updated_at = ahora
+        db.commit()
+        slots = calculate_hybrid_slots(db, "LOW")
+        dispatches.append(
+            send_whatsapp_cloud_message(
+                raw_from,
+                build_wa_schedule_list_message(slots, "DOMICILIO", tenant_cfg),
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        )
+        return dispatches
+
+    if action_id.startswith("REM_SNOOZE_ASK_"):
+        rem = _get_rem("REM_SNOOZE_ASK_")
+        if not rem:
+            return []
+        session_row.updated_at = ahora
+        db.commit()
+        dispatches.append(
+            send_whatsapp_cloud_message(
+                raw_from,
+                build_wa_reminder_snooze_list_message(rem, tenant_cfg, now_utc=ahora),
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        )
+        return dispatches
+
+    if action_id.startswith("REM_SNOOZE_AT_"):
+        parts = action_id.replace("REM_SNOOZE_AT_", "", 1).split("_", 1)
+        rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == int(parts[0])).first() if parts[0].isdigit() else None
+        hhmm = parts[1] if len(parts) > 1 else ""
+        if not rem or len(hhmm) != 4 or not hhmm.isdigit():
+            return []
+        chile_tz = _get_chile_tz()
+        now_chile = ahora.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+        target_chile = now_chile.replace(hour=int(hhmm[:2]), minute=int(hhmm[2:]), second=0, microsecond=0)
+        if target_chile <= now_chile:
+            target_chile = now_chile + datetime.timedelta(minutes=30)
+        rem.proximo_envio_utc = target_chile.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        rem.estado = "PENDIENTE"
+        rem.updated_at = ahora
+        session_row.current_step = "MAIN_MENU"
+        session_row.updated_at = ahora
+        db.commit()
+        dispatches.append(
+            send_whatsapp_cloud_message(
+                raw_from,
+                {
+                    "type": "text",
+                    "text": {
+                        "body": (
+                            f"🕒 ¡Listo! Te volveré a enviar el recordatorio de *{rem.paciente_nombre}* "
+                            f"(*{rem.titulo}*) hoy a las *{target_chile.strftime('%H:%M')} hrs*."
+                        )
+                    },
+                },
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        )
+        return dispatches
+
+    return []
+
+
+@app.get("/api/v1/covet/recordatorios")
+def listar_recordatorios_clinicos(
+    clinica_slug: Optional[str] = Query(default=None),
+    estado: Optional[str] = Query(default=None),
+    limit: int = Query(default=60, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Lista recordatorios clínicos programados y la Bandeja $0 de envíos fuera de ventana 24h."""
+    now_utc = datetime.datetime.utcnow()
+    q = db.query(ClinicalReminderDB)
+    if clinica_slug:
+        q = q.filter(ClinicalReminderDB.clinica_slug == clinica_slug.strip().lower())
+    if estado:
+        q = q.filter(ClinicalReminderDB.estado == estado.strip().upper())
+
+    rows = q.order_by(ClinicalReminderDB.proximo_envio_utc.asc()).limit(limit).all()
+    items = []
+    manual_due_count = 0
+    for rem in rows:
+        within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
+        if rem.estado == "ESPERANDO_MANUAL":
+            manual_due_count += 1
+        items.append(_serialize_reminder(rem, within_24h=within_24h))
+
+    return {
+        "status": "OK",
+        "total": len(items),
+        "bandeja_manual_count": manual_due_count,
+        "recordatorios": items,
+    }
+
+
+@app.post("/api/v1/covet/recordatorios")
+def crear_recordatorio_clinico_manual(
+    req: ManualReminderCreateRequest,
+    db: Session = Depends(get_db),
+):
+    """Crea un recordatorio clínico manual (vacuna, desparasitación, glucosa, tratamiento)."""
+    if req.frecuencia_horas and not req.duracion_dias:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes indicar por cuántos días se repetirá el recordatorio cada X horas.",
+        )
+
+    now_utc = datetime.datetime.utcnow()
+    clean_phone = normalizar_telefono_cl(req.tutor_telefono) or req.tutor_telefono.strip()
+    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    if tutor and tutor.activo_whatsapp is False:
+        raise HTTPException(
+            status_code=403,
+            detail="Tutor bloqueado/revocado para WhatsApp por Ley N° 21.719.",
+        )
+
+    freq = req.frecuencia_horas
+    dur = req.duracion_dias
+    total_dosis = max(1, (dur * 24) // freq) if (freq and dur) else 1
+    next_utc = compute_next_reminder_utc(req.dias_desde_hoy, freq, now_utc=now_utc)
+    rem = ClinicalReminderDB(
+        clinica_slug=req.clinica_slug.strip().lower(),
+        tutor_id=tutor.id if tutor else None,
+        tutor_nombre=req.tutor_nombre.strip(),
+        tutor_telefono=clean_phone,
+        paciente_nombre=req.paciente_nombre.strip(),
+        especie=req.especie.strip(),
+        tipo=req.tipo.strip().upper()[:30],
+        titulo=req.titulo.strip()[:140],
+        detalle_clinico=req.detalle_clinico.strip(),
+        es_medicion=req.es_medicion,
+        frecuencia_horas=freq,
+        duracion_dias=dur,
+        total_dosis=total_dosis,
+        dosis_enviadas=0,
+        proximo_envio_utc=next_utc,
+        hora_chile_objetivo="09:30" if not freq else f"cada {freq}h",
+        estado="PENDIENTE",
+        delivery_mode="AUTO_24H",
+        created_at=now_utc,
+        updated_at=now_utc,
+    )
+    db.add(rem)
+    db.commit()
+    db.refresh(rem)
+    within_24h, _ = _is_within_24h_whatsapp_window(db, clean_phone, now_utc)
+    return {"status": "CREATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
+
+
+@app.post("/api/v1/covet/recordatorios/{rem_id}/mark-manual-sent")
+def marcar_recordatorio_manual_enviado(rem_id: int, db: Session = Depends(get_db)):
+    """Marca un recordatorio de la Bandeja $0 como enviado manualmente vía wa.me."""
+    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    if not rem:
+        raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
+    now_utc = datetime.datetime.utcnow()
+    _advance_reminder_on_manual_action(rem, now_utc)
+    rem.delivery_mode = "MANUAL_BANDEJA"
+    db.commit()
+    db.refresh(rem)
+    within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
+    return {"status": "UPDATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
+
+
+@app.post("/api/v1/covet/recordatorios/{rem_id}/retry-auto")
+def reintentar_envio_automatico_recordatorio(rem_id: int, db: Session = Depends(get_db)):
+    """Intenta enviar el recordatorio vía WhatsApp API (si la ventana de 24h está abierta)."""
+    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    if not rem:
+        raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
+    now_utc = datetime.datetime.utcnow()
+    nuevo_estado = _dispatch_single_clinical_reminder(db, rem, now_utc)
+    db.refresh(rem)
+    within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
+    return {"status": nuevo_estado, "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
+
+
+@app.patch("/api/v1/covet/recordatorios/{rem_id}")
+def actualizar_recordatorio_clinico(
+    rem_id: int,
+    req: ReminderPatchRequest,
+    db: Session = Depends(get_db),
+):
+    """Pausa, reactiva o actualiza días/lectura de un recordatorio clínico."""
+    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    if not rem:
+        raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
+    now_utc = datetime.datetime.utcnow()
+    if req.estado is not None:
+        rem.estado = req.estado.strip().upper()[:30]
+    if req.duracion_dias is not None and rem.frecuencia_horas:
+        rem.duracion_dias = req.duracion_dias
+        rem.total_dosis = max(1, (req.duracion_dias * 24) // int(rem.frecuencia_horas))
+    if req.valor_registrado is not None:
+        rem.valor_registrado = req.valor_registrado.strip()
+    rem.updated_at = now_utc
+    db.commit()
+    db.refresh(rem)
+    within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
+    return {"status": "UPDATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
+
 
 
 

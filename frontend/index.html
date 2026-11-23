@@ -1016,6 +1016,23 @@
                   </div>
                 </section>
 
+                <!-- Recordatorios Clínicos Automáticos (Vacunas, Desparasitación, Glucosa, Tratamientos) -->
+                <section class="soap-section glass-panel" id="soap-reminders-panel" style="margin-top: 0.9rem;">
+                  <div class="flex-between" style="flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.6rem;">
+                    <div>
+                      <h4 style="margin: 0;">🔔 Recordatorios Clínicos al Tutor (WhatsApp)</h4>
+                      <small style="color: var(--text-dim);">Detectados del dictado o agregados manualmente. Recordatorios de días/meses salen a las 09:30 hora Chile.</small>
+                    </div>
+                    <button type="button" class="btn-action-small" id="btn-add-soap-reminder"
+                      style="padding: 0.4rem 0.75rem; border-radius: 8px; border: 1px solid rgba(233,30,99,0.4); background: rgba(233,30,99,0.12); color: #e91e63; font-weight: 700; cursor: pointer;">
+                      + Agregar recordatorio
+                    </button>
+                  </div>
+                  <div id="soap-reminders-list" style="display: flex; flex-direction: column; gap: 0.65rem;">
+                    <p style="margin: 0; font-size: 0.84rem; color: var(--text-dim);">Sin recordatorios configurados para esta ficha.</p>
+                  </div>
+                </section>
+
                 <!-- Transcripción Original -->
                 <details class="transcript-details glass-panel">
                   <summary>🎙️ Ver Transcripción Literal de Audio (Groq Whisper Turbo)</summary>
@@ -1188,6 +1205,24 @@
               <div class="skeleton-stack" aria-busy="true" aria-label="Cargando suscriptores activos">
                 <div class="skeleton-list-item"><div class="shimmer-bar" style="width: 50%; height: 16px;"></div><div class="shimmer-bar" style="width: 88%; height: 12px; margin-top: 8px;"></div></div>
               </div>
+            </div>
+          </section>
+
+          <!-- Panel de Recordatorios Clínicos y Bandeja de Hoy ($0) -->
+          <section class="panel-card glass-panel" id="vet-reminders-panel" style="margin-top: 1.25rem;">
+            <div class="panel-header flex-between">
+              <div>
+                <h2>🔔 Recordatorios Clínicos & Bandeja $0</h2>
+                <p>Envío automático gratis dentro de 24h; si pasaron >24h queda listo en Bandeja $0 para enviar en 1 clic desde tu WhatsApp</p>
+              </div>
+              <button class="btn-refresh" id="btn-refresh-reminders" title="Refrescar recordatorios">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                </svg>
+              </button>
+            </div>
+            <div class="appointments-container" id="vet-reminders-list">
+              <p style="font-size: 0.85rem; color: var(--text-dim);">Cargando recordatorios...</p>
             </div>
           </section>
         </section>
@@ -1967,6 +2002,34 @@
           <button type="button" class="btn-modal-close-success" id="btn-close-modal-success">
             Volver a la Consulta
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL DE VISTA PREVIA DE RECORDATORIOS ANTES DE GUARDAR -->
+    <div class="modal-backdrop hidden" id="modal-reminder-preview">
+      <div class="glass-panel modal-privacy-card" style="max-width: 580px;">
+        <div class="modal-privacy-header">
+          <div class="privacy-icon-pill">🔔 VISTA PREVIA ANTES DE GUARDAR</div>
+          <h3>Revisa los Recordatorios Clínicos</h3>
+          <button type="button" class="btn-close-modal" id="btn-edit-reminder-preview-x" title="Seguir editando">&times;</button>
+        </div>
+        <div class="modal-privacy-body">
+          <p id="reminder-preview-intro" style="margin-top:0; font-size:0.92rem;"></p>
+          <div id="reminder-preview-items" style="display:flex; flex-direction:column; gap:0.6rem; margin:0.8rem 0;"></div>
+          <small style="display:block; color:var(--text-dim); margin-bottom:1rem;">
+            * Los recordatorios dentro de las últimas 24h de chat salen gratis y automáticos por WhatsApp API. Los posteriores a 24h quedan en <strong>Bandeja $0</strong> para 1 clic.
+          </small>
+          <div style="display:flex; gap:0.75rem; flex-wrap:wrap; justify-content:flex-end;">
+            <button type="button" id="btn-edit-reminder-preview"
+              style="padding:0.65rem 1.1rem; border-radius:10px; border:1px solid var(--glass-border, rgba(148,163,184,0.35)); background:transparent; color:inherit; font-weight:600; cursor:pointer;">
+              ✏️ Seguir editando
+            </button>
+            <button type="button" id="btn-approve-reminder-preview" class="btn-confirm-all"
+              style="padding:0.65rem 1.25rem; width:auto;">
+              ✅ Apruebo y Guardar
+            </button>
+          </div>
         </div>
       </div>
     </div>
