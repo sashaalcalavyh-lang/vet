@@ -6542,6 +6542,8 @@ def _resolve_flow_tenant_slug(decrypted_body: Dict[str, Any]) -> str:
 
     flow_token = str(decrypted_body.get("flow_token") or "").strip().lower()
     if flow_token:
+        if flow_token == "unused" or flow_token.startswith("flows-builder"):
+            return os.getenv("WHATSAPP_FLOW_PREVIEW_TENANT", "dra-daniela-alcazar").strip().lower()
         if flow_token.startswith("tenant:"):
             return flow_token.split(":", 1)[1].split(":", 1)[0].strip()
         if "daniela" in flow_token:
