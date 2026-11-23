@@ -919,7 +919,7 @@
                 <section class="glass-panel section-card">
                   <div class="section-card-title">
                     <span class="section-icon">📱</span>
-                    <h3>Tutor & Notificación (WhatsApp + Correo)</h3>
+                    <h3>Tutor, Notificación & Profesional de Turno</h3>
                   </div>
                   <div class="form-grid-3">
                     <div class="input-group">
@@ -935,6 +935,13 @@
                     <div class="input-group">
                       <label for="review-tutor-email">Correo del Tutor (Recetas y Recordatorios $0)</label>
                       <input type="email" id="review-tutor-email" placeholder="nombre@correo.cl"
+                        class="glass-input">
+                    </div>
+                  </div>
+                  <div class="form-grid-2" style="margin-top: 0.75rem;">
+                    <div class="input-group">
+                      <label for="review-profesional-responsable">🩺 Profesional que Atiende / Firma esta Ficha *</label>
+                      <input type="text" id="review-profesional-responsable" placeholder="Ej: Dra. Daniela Alcázar / Dr. de Turno"
                         class="glass-input">
                     </div>
                   </div>
@@ -1789,6 +1796,20 @@
             </div>
           </div>
 
+          <!-- Credenciales de Acceso al Portal Clínico -->
+          <div class="branding-form-grid" style="margin-top: 0.75rem;">
+            <div class="brand-form-group">
+              <label for="brand-input-vet-email">🔐 Email Acceso Portal Veterinario</label>
+              <input type="email" id="brand-input-vet-email" class="clinical-input" placeholder="doctora@clinica.cl" />
+              <small class="brand-field-hint">Correo único autorizado para iniciar sesión en ?view=vet de esta clínica.</small>
+            </div>
+            <div class="brand-form-group">
+              <label for="brand-input-vet-password">🔑 Contraseña Portal Veterinario (Crear / Cambiar)</label>
+              <input type="password" id="brand-input-vet-password" class="clinical-input font-mono" placeholder="Mínimo 6 caracteres (dejar vacío para no cambiar)" autocomplete="new-password" />
+              <small class="brand-field-hint">Se cifra en PostgreSQL con PBKDF2-HMAC-SHA256.</small>
+            </div>
+          </div>
+
           <!-- Botón de Envío -->
           <div class="branding-actions-submit">
             <button type="button" class="btn-primary-action btn-save-branding" id="btn-save-branding">
@@ -1961,8 +1982,6 @@
             <label for="input-vet-login-password">Contraseña *</label>
             <input type="password" id="input-vet-login-password" class="clinical-input font-mono"
               placeholder="••••••••••••" required autocomplete="current-password">
-            <!-- Compatibilidad oculta con flujo PIN interno -->
-            <input type="hidden" id="input-vet-pin" value="2026">
           </div>
 
           <div class="pin-error-text hidden" id="pin-error-text">
@@ -1973,9 +1992,6 @@
             <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-vet-pin">
               Ingresar al sistema
             </button>
-            <button type="button" class="btn-pin-demo-autofill" id="btn-autofill-demo-pin">
-              ⚡ Acceso Rápido Dra. Daniela (Demo 1-Clic)
-            </button>
             <button type="button" class="btn-login-back-client" id="btn-login-back-client">
               ← Volver a la Página Pública de Clientes
             </button>
@@ -1984,6 +2000,29 @@
           <div class="daniela-login-closed-note">
             <span>🛡️ Entrada cerrada de uso interno exclusivo · Sin registro público · Protegido bajo Ley N°
               21.719</span>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL AUTENTICACIÓN SUPERADMIN (?view=admin) -->
+    <div class="modal-backdrop hidden" id="modal-admin-auth">
+      <div class="glass-panel modal-pin-card daniela-login-portal-card">
+        <div class="modal-pin-header">
+          <div class="daniela-login-lock-badge">🛡️ SUPERADMIN COVET</div>
+          <span class="pin-shield-icon">🔐</span>
+          <h3>Consola Ejecutiva SuperAdmin</h3>
+          <p>Ingresa tu llave administrativa (<code>X-Admin-Key</code>) para operar marcas blancas, respaldos AES-256 y métricas.</p>
+        </div>
+        <form id="form-admin-auth" class="daniela-login-form" onsubmit="return false;">
+          <div class="daniela-login-field">
+            <label for="input-admin-key">Admin Key *</label>
+            <input type="password" id="input-admin-key" class="clinical-input font-mono" placeholder="Ingresa ADMIN_API_KEY..." required autocomplete="current-password">
+          </div>
+          <div class="pin-error-text hidden" id="admin-auth-error">Llave administrativa inválida.</div>
+          <div class="pin-actions-wrap">
+            <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-admin-auth">Verificar y Entrar</button>
+            <button type="button" class="btn-login-back-client" id="btn-admin-auth-back">← Volver a Vista Cliente</button>
           </div>
         </form>
       </div>

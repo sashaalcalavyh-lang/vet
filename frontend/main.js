@@ -3,6 +3,57 @@
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://vet-api.142.132.233.38.sslip.io';
 
+// Helpers de Autenticación Backend (Bearer JWT/HMAC Vet & X-Admin-Key SuperAdmin)
+function getVetToken() {
+  return sessionStorage.getItem('covet_vet_token') || '';
+}
+
+function getVetProfesional() {
+  return sessionStorage.getItem('covet_vet_prof') || '';
+}
+
+function getAdminKey() {
+  return sessionStorage.getItem('covet_admin_key') || '';
+}
+
+function clearVetSession() {
+  sessionStorage.removeItem('covet_vet_unlocked');
+  sessionStorage.removeItem('covet_vet_token');
+  sessionStorage.removeItem('covet_vet_prof');
+}
+
+async function vetFetch(url, options = {}) {
+  const token = getVetToken();
+  const headers = { ...(options.headers || {}) };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    clearVetSession();
+    if (typeof modalVetPin !== 'undefined' && modalVetPin) {
+      modalVetPin.classList.remove('hidden');
+    }
+    throw new Error('Sesión clínica requerida o expirada. Inicia sesión.');
+  }
+  return res;
+}
+
+async function adminFetch(url, options = {}) {
+  const adminKey = getAdminKey();
+  const headers = { ...(options.headers || {}) };
+  if (adminKey) {
+    headers['X-Admin-Key'] = adminKey;
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 || res.status === 503) {
+    sessionStorage.removeItem('covet_admin_key');
+    const modalAdminAuth = document.getElementById('modal-admin-auth');
+    if (modalAdminAuth) modalAdminAuth.classList.remove('hidden');
+  }
+  return res;
+}
+
 // ========================================================
 // 1. ESTADO GLOBAL DE LA APLICACIÓN
 // ========================================================
@@ -139,7 +190,7 @@ async function retryUploadOfflineAudios() {
       formData.append('file', item.blob, item.filename);
       if (item.citaId) formData.append('cita_id', item.citaId);
 
-      const resp = await fetch(`${API_BASE}/api/v1/covet/transcribe`, {
+      const resp = await vetFetch(`${API_BASE}/api/v1/covet/transcribe`, {
         method: 'POST',
         body: formData
       });
@@ -173,10 +224,14 @@ const themeToggleIcon = document.getElementById('theme-toggle-icon');
 
 // Modales de Seguridad y Privacidad
 const modalVetPin = document.getElementById('modal-vet-pin');
-const inputVetPin = document.getElementById('input-vet-pin');
 const btnSubmitVetPin = document.getElementById('btn-submit-vet-pin');
-const btnAutofillDemoPin = document.getElementById('btn-autofill-demo-pin');
 const pinErrorText = document.getElementById('pin-error-text');
+const modalAdminAuth = document.getElementById('modal-admin-auth');
+const formAdminAuth = document.getElementById('form-admin-auth');
+const inputAdminKey = document.getElementById('input-admin-key');
+const btnSubmitAdminAuth = document.getElementById('btn-submit-admin-auth');
+const adminAuthError = document.getElementById('admin-auth-error');
+const btnAdminAuthBack = document.getElementById('btn-admin-auth-back');
 
 const modalPrivacyPolicy = document.getElementById('modal-privacy-policy');
 const btnOpenPrivacyModal = document.getElementById('btn-open-privacy-modal');
@@ -212,25 +267,25 @@ const inputVetLoginPassword = document.getElementById('input-vet-login-password'
 const btnLoginBackClient = document.getElementById('btn-login-back-client');
 
 function isVetUnlocked() {
-  return sessionStorage.getItem('covet_vet_unlocked') === 'true';
+  return sessionStorage.getItem('covet_vet_unlocked') === 'true' && Boolean(getVetToken());
 }
 
 function unlockVetSession(authData = null) {
+  if (!authData || !authData.session_token) return;
   sessionStorage.setItem('covet_vet_unlocked', 'true');
-  if (authData && authData.session_token) {
-    sessionStorage.setItem('covet_vet_token', authData.session_token);
-  }
+  sessionStorage.setItem('covet_vet_token', authData.session_token);
+  sessionStorage.setItem('covet_vet_prof', authData.profesional || '');
   if (!activeVetSlug) {
-    activeVetSlug = (authData && authData.clinica_slug) || 'dra-daniela-alcazar';
+    activeVetSlug = authData.clinica_slug || 'dra-daniela-alcazar';
   }
-  document.documentElement.style.setProperty('--teal-primary', (authData && authData.color_primario) || '#E91E63');
+  document.documentElement.style.setProperty('--teal-primary', authData.color_primario || '#E91E63');
   document.documentElement.style.setProperty('--teal-hover', '#C2185B');
   if (modalVetPin) modalVetPin.classList.add('hidden');
   activateVetView();
 }
 
 async function handleExclusiveVetLogin() {
-  const email = inputVetLoginEmail ? inputVetLoginEmail.value.trim() : 'daniela@alcazarvet.cl';
+  const email = inputVetLoginEmail ? inputVetLoginEmail.value.trim() : '';
   const password = inputVetLoginPassword ? inputVetLoginPassword.value.trim() : '';
 
   if (!email || !password) {
@@ -253,7 +308,7 @@ async function handleExclusiveVetLogin() {
       body: JSON.stringify({
         email,
         password,
-        clinica_slug: activeVetSlug || 'dra-daniela-alcazar'
+        clinica_slug: activeVetSlug || new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar'
       })
     });
 
@@ -265,7 +320,7 @@ async function handleExclusiveVetLogin() {
     const authData = await res.json();
     if (pinErrorText) pinErrorText.classList.add('hidden');
     unlockVetSession(authData);
-    showToast(`Bienvenida, ${authData.profesional || 'Dra. Daniela Alcázar'}. Portal Clínico activo.`, 'success');
+    showToast(`Bienvenida, ${authData.profesional || 'Portal Clínico'}. Portal Clínico activo.`, 'success');
   } catch (err) {
     if (pinErrorText) {
       pinErrorText.textContent = err.message || 'Credenciales inválidas.';
@@ -292,11 +347,45 @@ if (formVetExclusiveLogin) {
   btnSubmitVetPin.addEventListener('click', handleExclusiveVetLogin);
 }
 
-if (btnAutofillDemoPin) {
-  btnAutofillDemoPin.addEventListener('click', () => {
-    if (inputVetLoginEmail) inputVetLoginEmail.value = 'daniela@alcazarvet.cl';
-    if (inputVetLoginPassword) inputVetLoginPassword.value = 'Daniela2026!';
-    handleExclusiveVetLogin();
+if (formAdminAuth) {
+  formAdminAuth.addEventListener('submit', async () => {
+    const candidateKey = inputAdminKey ? inputAdminKey.value.trim() : '';
+    if (!candidateKey) return;
+    if (btnSubmitAdminAuth) {
+      btnSubmitAdminAuth.disabled = true;
+      btnSubmitAdminAuth.textContent = 'Verificando...';
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/admin/verify`, {
+        method: 'POST',
+        headers: { 'X-Admin-Key': candidateKey }
+      });
+      if (!res.ok) {
+        const errJ = await res.json().catch(() => ({}));
+        throw new Error(errJ.detail || 'Llave administrativa inválida.');
+      }
+      sessionStorage.setItem('covet_admin_key', candidateKey);
+      if (adminAuthError) adminAuthError.classList.add('hidden');
+      if (modalAdminAuth) modalAdminAuth.classList.add('hidden');
+      switchMainMode('admin');
+    } catch (err) {
+      if (adminAuthError) {
+        adminAuthError.textContent = err.message || 'Llave administrativa inválida.';
+        adminAuthError.classList.remove('hidden');
+      }
+    } finally {
+      if (btnSubmitAdminAuth) {
+        btnSubmitAdminAuth.disabled = false;
+        btnSubmitAdminAuth.textContent = 'Verificar y Entrar';
+      }
+    }
+  });
+}
+
+if (btnAdminAuthBack) {
+  btnAdminAuthBack.addEventListener('click', () => {
+    if (modalAdminAuth) modalAdminAuth.classList.add('hidden');
+    switchMainMode('client');
   });
 }
 
@@ -364,6 +453,16 @@ function switchMainMode(mode) {
     activateVetView();
 
   } else if (mode === 'admin') {
+    if (!getAdminKey()) {
+      if (modalAdminAuth) {
+        modalAdminAuth.classList.remove('hidden');
+        if (inputAdminKey) {
+          inputAdminKey.value = '';
+          inputAdminKey.focus();
+        }
+      }
+      return;
+    }
     // Entrada SuperAdmin Sasha
     if (btnModeAdmin) {
       btnModeAdmin.classList.add('active');
@@ -432,7 +531,10 @@ function activateVetView() {
     window.history.replaceState({}, '', buildQueryWithVet('vet'));
   } catch (_) {}
 
-  // Sincronización en vivo con la Agenda y Suscriptores en PostgreSQL
+  // Sincronización en vivo con la Agenda y Suscriptores en PostgreSQL (solo autenticado)
+  if (typeof initCollaborativeRealtimeSync === 'function') {
+    initCollaborativeRealtimeSync();
+  }
   loadAppointmentsData();
   if (typeof loadVetMembershipsList === 'function') {
     loadVetMembershipsList();
@@ -1169,6 +1271,7 @@ const soapFicheIdInput = document.getElementById('soap-fiche-id');
 const reviewTutorNombre = document.getElementById('review-tutor-nombre');
 const reviewTutorTelefono = document.getElementById('review-tutor-telefono');
 const reviewTutorEmail = document.getElementById('review-tutor-email');
+const reviewProfesionalResponsable = document.getElementById('review-profesional-responsable');
 const reviewPacienteNombre = document.getElementById('review-paciente-nombre');
 const reviewEspecie = document.getElementById('review-especie');
 const reviewRaza = document.getElementById('review-raza');
@@ -1406,7 +1509,7 @@ async function uploadAudioAndPoll(audioFile) {
 
     setStepActive(stepUpload, 'Subiendo audio al servidor Hetzner...', 25);
 
-    const response = await fetch(`${API_BASE}/api/v1/covet/transcribe`, {
+    const response = await vetFetch(`${API_BASE}/api/v1/covet/transcribe`, {
       method: 'POST',
       body: formData
     });
@@ -1438,7 +1541,7 @@ function startPolling(taskId) {
   pollingInterval = setInterval(async () => {
     pollAttempts++;
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/fiches/${taskId}`);
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/fiches/${taskId}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const fiche = await res.json();
@@ -1546,6 +1649,9 @@ function fillSoapFormFields(fiche) {
   reviewTutorTelefono.value = json.tutor_telefono || '';
   if (reviewTutorEmail) {
     reviewTutorEmail.value = fiche.tutor_email || json.tutor_email || '';
+  }
+  if (reviewProfesionalResponsable) {
+    reviewProfesionalResponsable.value = fiche.profesional_responsable || json.profesional_responsable || getVetProfesional() || '';
   }
   reviewPacienteNombre.value = json.paciente_nombre || 'Paciente';
   reviewEspecie.value = json.especie || 'Canino';
@@ -1785,7 +1891,9 @@ function buildVetWhatsAppLink(fiche) {
   }
 
   const vetQuery = activeVetSlug ? `&vet=${encodeURIComponent(activeVetSlug)}` : '';
-  const pdfUrl = `https://vet-api.142.132.233.38.sslip.io/api/v1/covet/fiches/${ficheId}/receta-pdf?auto_print=1${vetQuery}`;
+  const pdfUrl = fiche.receta_pdf_url
+    ? `${API_BASE}${fiche.receta_pdf_url}&auto_print=1`
+    : `${API_BASE}/api/v1/covet/fiches/${ficheId}/receta-pdf?auto_print=1${vetQuery}`;
   const friendlyBlock = resumenAmigable ? `\n💬 *En palabras sencillas:*\n${resumenAmigable}\n` : '';
 
   const msg = 
@@ -1904,6 +2012,7 @@ formSoapReview.addEventListener('submit', async (e) => {
     tutor_nombre: reviewTutorNombre.value.trim(),
     tutor_telefono: rawTel,
     tutor_email: reviewTutorEmail ? reviewTutorEmail.value.trim() : '',
+    profesional_responsable: reviewProfesionalResponsable ? reviewProfesionalResponsable.value.trim() : (getVetProfesional() || ''),
     paciente_nombre: reviewPacienteNombre.value.trim(),
     especie: reviewEspecie.value,
     raza: reviewRaza.value.trim() || 'Mestizo',
@@ -1925,15 +2034,18 @@ formSoapReview.addEventListener('submit', async (e) => {
   btnConfirmSoap.innerHTML = `<span class="spinner" style="width:16px;height:16px;margin:0;display:inline-block;vertical-align:middle;"></span> Guardando...`;
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/fiches/${ficheId}/confirm`, {
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/fiches/${ficheId}/confirm`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
 
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || `HTTP ${res.status}`);
+    }
     const resData = await res.json();
-    showToast(`Ficha de ${payload.paciente_nombre} confirmada en PostgreSQL.`, 'success');
+    showToast(`Ficha de ${payload.paciente_nombre} confirmada en PostgreSQL (inmutable).`, 'success');
 
     // Actualizar estado si forma parte de grupo multi-paciente
     if (currentMultiPatientFiches && currentMultiPatientFiches.length > 0) {
@@ -1945,6 +2057,13 @@ formSoapReview.addEventListener('submit', async (e) => {
       renderMultiPatientTabs();
     }
 
+    const pdfHref = resData.receta_pdf_url
+      ? `${API_BASE}${resData.receta_pdf_url}&auto_print=1`
+      : `${API_BASE}/api/v1/covet/fiches/${ficheId}/receta-pdf?auto_print=1${activeVetSlug ? `&vet=${encodeURIComponent(activeVetSlug)}` : ''}`;
+    const binPdfHref = resData.receta_bin_pdf_url
+      ? `${API_BASE}${resData.receta_bin_pdf_url}`
+      : `${API_BASE}/api/v1/covet/fiches/${ficheId}/receta.pdf${activeVetSlug ? `?vet=${encodeURIComponent(activeVetSlug)}` : ''}`;
+
     // Preparamos objeto de ficha confirmada para el modal y WhatsApp
     currentSuccessFiche = {
       id: ficheId,
@@ -1955,14 +2074,11 @@ formSoapReview.addEventListener('submit', async (e) => {
       plan_terapeutico: payload.plan_terapeutico,
       proximos_pasos: payload.proximos_pasos,
       resumen_amigable_tutor: payload.resumen_amigable_tutor,
+      receta_pdf_url: resData.receta_pdf_url || '',
       consentimiento_whatsapp: payload.consentimiento_tutor_presencial,
       consentimiento_tutor_presencial: payload.consentimiento_tutor_presencial,
       json_estructurado: payload
     };
-
-    const vetQuery = activeVetSlug ? `&vet=${encodeURIComponent(activeVetSlug)}` : '';
-    const pdfHref = `https://vet-api.142.132.233.38.sslip.io/api/v1/covet/fiches/${ficheId}/receta-pdf?auto_print=1${vetQuery}`;
-    const binPdfHref = `${API_BASE}/api/v1/covet/fiches/${ficheId}/receta.pdf${activeVetSlug ? `?vet=${encodeURIComponent(activeVetSlug)}` : ''}`;
 
     // Actualizamos campos del modal de éxito
     if (modalSuccessPaciente) modalSuccessPaciente.textContent = payload.paciente_nombre || 'Paciente';
@@ -2096,7 +2212,7 @@ if (btnSubmitTextDictation && inputTextDictation) {
     setStepActive(stepClaude, 'Separando pacientes y estructurando SOAP con Claude...', 70);
 
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/structure-text`, {
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/structure-text`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2152,7 +2268,7 @@ if (btnSubmitTechIntake) {
     btnSubmitTechIntake.textContent = '⏳ Sincronizando en vivo...';
 
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/colaborativo/admision`, {
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/colaborativo/admision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2166,7 +2282,8 @@ if (btnSubmitTechIntake) {
           constantes_previas: constantes,
           motivo: motivo,
           nivel_urgencia: 'MEDIUM',
-          modalidad: 'CLINICA_PRESENCIAL'
+          modalidad: 'CLINICA_PRESENCIAL',
+          profesional_responsable: getVetProfesional() || ''
         })
       });
       if (!res.ok) {
@@ -2229,12 +2346,13 @@ if (appointmentsSearchInput) {
 }
 
 async function loadAppointmentsData(autoSelectCitaId = null) {
+  if (!isVetUnlocked()) return;
   try {
     const [citasRes, pacientesRes, tutoresRes, ctxRes] = await Promise.all([
-      fetch(`${API_BASE}/api/citas`).catch(() => null),
-      fetch(`${API_BASE}/api/pacientes`).catch(() => null),
-      fetch(`${API_BASE}/api/tutores`).catch(() => null),
-      fetch(`${API_BASE}/api/v1/covet/citas/contexto`).catch(() => null)
+      vetFetch(`${API_BASE}/api/citas`).catch(() => null),
+      vetFetch(`${API_BASE}/api/pacientes`).catch(() => null),
+      vetFetch(`${API_BASE}/api/tutores`).catch(() => null),
+      vetFetch(`${API_BASE}/api/v1/covet/citas/contexto`).catch(() => null)
     ]);
 
     const citas = citasRes && citasRes.ok ? await citasRes.json() : [];
@@ -2337,8 +2455,12 @@ function renderAppointmentsList(citas, pacientes) {
       ? '<span class="cita-status-tag" style="background:#fdf2f8;color:#be185d;border:1px solid rgba(233,30,99,0.25);">🌙 Captura 24/7</span>'
       : '';
     const hasReceipt = Boolean(cita.sintomas_triaje && (cita.sintomas_triaje.comprobante_media_id || cita.sintomas_triaje.comprobante_recibido_at));
+    const ctxMatch = (cachedCitasContexto || []).find(x => Number(x.cita_id) === Number(cita.id));
+    const signedReceiptHref = (ctxMatch && ctxMatch.comprobante_url)
+      ? `${API_BASE}${ctxMatch.comprobante_url}`
+      : `${API_BASE}/api/v1/covet/citas/${cita.id}/comprobante?token=${encodeURIComponent(getVetToken())}`;
     const receiptBtn = hasReceipt
-      ? `<a href="${API_BASE}/api/v1/covet/citas/${cita.id}/comprobante" target="_blank" rel="noopener noreferrer"
+      ? `<a href="${signedReceiptHref}" target="_blank" rel="noopener noreferrer"
           style="text-decoration:none; padding:0.25rem 0.55rem; border-radius:6px; background:rgba(16,185,129,0.16); color:#047857; font-weight:700; font-size:0.78rem;">
           📎 Ver Comprobante
         </a>`
@@ -2390,7 +2512,7 @@ function renderAppointmentsList(citas, pacientes) {
       btn.disabled = true;
       btn.textContent = '⏳ Enviando...';
       try {
-        const res = await fetch(`${API_BASE}/api/v1/covet/citas/${citaId}/send-reminder`, { method: 'POST' });
+        const res = await vetFetch(`${API_BASE}/api/v1/covet/citas/${citaId}/send-reminder`, { method: 'POST' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         btn.textContent = '✅ Recordatorio 24h Enviado';
@@ -2456,10 +2578,14 @@ function handleRealtimeClinicalEvent(evt) {
   }
 }
 
+let realtimeSyncStarted = false;
 function initCollaborativeRealtimeSync() {
-  if (window.EventSource) {
+  if (!isVetUnlocked() || realtimeSyncStarted) return;
+  realtimeSyncStarted = true;
+  const tok = getVetToken();
+  if (window.EventSource && tok) {
     try {
-      const es = new EventSource(`${API_BASE}/api/v1/covet/events/stream?since_seq=${lastEventSeq}`);
+      const es = new EventSource(`${API_BASE}/api/v1/covet/events/stream?since_seq=${lastEventSeq}&token=${encodeURIComponent(tok)}`);
       es.onmessage = (msg) => {
         try {
           const parsed = JSON.parse(msg.data);
@@ -2478,8 +2604,9 @@ function initCollaborativeRealtimeSync() {
 
   // Fallback Polling Delta cada 12 segundos para redes móviles o proxies restrictivos
   setInterval(async () => {
+    if (!isVetUnlocked()) return;
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/events/recent?since_seq=${lastEventSeq}`);
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/events/recent?since_seq=${lastEventSeq}`);
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.events) && data.events.length > 0) {
@@ -2492,8 +2619,6 @@ function initCollaborativeRealtimeSync() {
   }, 12000);
 }
 
-initCollaborativeRealtimeSync();
-
 // Agendamiento Manual Rápido en Agenda
 if (appointmentForm) {
   appointmentForm.addEventListener('submit', async (e) => {
@@ -2501,7 +2626,7 @@ if (appointmentForm) {
     if (btnSubmitAppointment) btnSubmitAppointment.disabled = true;
 
     try {
-      const tutorRes = await fetch(`${API_BASE}/api/tutores`, {
+      const tutorRes = await vetFetch(`${API_BASE}/api/tutores`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2513,7 +2638,7 @@ if (appointmentForm) {
       if (!tutorRes.ok) throw new Error('Error al registrar tutor');
       const tutor = await tutorRes.json();
 
-      const pacienteRes = await fetch(`${API_BASE}/api/pacientes`, {
+      const pacienteRes = await vetFetch(`${API_BASE}/api/pacientes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2527,7 +2652,7 @@ if (appointmentForm) {
       if (!pacienteRes.ok) throw new Error('Error al registrar paciente');
       const paciente = await pacienteRes.json();
 
-      const citaRes = await fetch(`${API_BASE}/api/citas`, {
+      const citaRes = await vetFetch(`${API_BASE}/api/citas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2578,7 +2703,7 @@ async function openPatientHistorySummaryModal(pacienteNombre, pacienteId = null)
   if (historySummaryTimeline) historySummaryTimeline.innerHTML = '';
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/historial/resumir`, {
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/historial/resumir`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2648,7 +2773,7 @@ if (btnCopyHistorySummary) {
 }
 
 async function loadFichesHistory() {
-  if (!fichesHistoryList) return;
+  if (!fichesHistoryList || !isVetUnlocked()) return;
 
   fichesHistoryList.innerHTML = `
     <div class="skeleton-stack" aria-busy="true" aria-label="Consultando fichas en PostgreSQL">
@@ -2658,7 +2783,7 @@ async function loadFichesHistory() {
   `;
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/fiches?limit=25`);
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/fiches?limit=25`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const fiches = await res.json();
     cachedFichesHistory = Array.isArray(fiches) ? fiches : [];
@@ -2704,7 +2829,12 @@ async function loadFichesHistory() {
       const tutorName = json.tutor_nombre || fiche.tutor_nombre || 'Tutor';
       const diag = json.diagnostico_presuntivo || fiche.diagnostico_presuntivo || 'Sin diagnóstico registrado';
       const friendly = json.resumen_amigable_tutor || '';
+      const profResp = (fiche.profesional_responsable || json.profesional_responsable || '').trim();
+      const adendas = Array.isArray(fiche.adendas) ? fiche.adendas : [];
       const createdDate = fiche.fecha_creacion ? new Date(fiche.fecha_creacion).toLocaleString('es-CL') : 'Reciente';
+      const pdfUrlHref = fiche.receta_pdf_url
+        ? `${API_BASE}${fiche.receta_pdf_url}&auto_print=1`
+        : `${API_BASE}/api/v1/covet/fiches/${fiche.id}/receta-pdf?auto_print=1${vetQuery}&token=${encodeURIComponent(getVetToken())}`;
 
       let statusBadge = '<span class="cita-status-tag confirmed">✓ CONFIRMADA</span>';
       if (fiche.estado_procesamiento === 'CONFIRMED_AND_SENT') {
@@ -2712,6 +2842,18 @@ async function loadFichesHistory() {
       } else if (fiche.estado_procesamiento === 'CONFIRMED_N8N_PENDING') {
         statusBadge = '<span class="cita-status-tag hold">⚠️ n8n Pendiente</span>';
       }
+      const immutableBadge = fiche.inmutable
+        ? '<span class="cita-status-tag" style="background:rgba(16,185,129,0.12); color:#047857; font-size:0.74rem;">🔒 Inmutable</span>'
+        : '';
+      const profLine = profResp
+        ? `<div style="font-size:0.79rem; color:var(--text-dim); margin-top:0.2rem;">👨‍⚕️ Atendido por: <strong>${escapeHtml(profResp)}</strong></div>`
+        : '';
+      const adendasBlock = adendas.length > 0
+        ? `<div style="margin-top:0.35rem; padding:0.45rem 0.65rem; border-left:3px solid #f59e0b; background:rgba(245,158,11,0.08); border-radius:4px; font-size:0.79rem;">
+            <strong>📝 Adendas (${adendas.length}):</strong>
+            ${adendas.map(a => `<div>• <em>[${a.created_at ? new Date(a.created_at).toLocaleString('es-CL') : ''}] ${escapeHtml(a.profesional_responsable)}:</em> ${escapeHtml(a.nota)}</div>`).join('')}
+          </div>`
+        : '';
 
       const friendlyLine = friendly
         ? `<div style="font-size:0.81rem; color:var(--text-dim); margin-top:0.2rem;">💬 <em>${escapeHtml(friendly.slice(0, 120))}${friendly.length > 120 ? '...' : ''}</em></div>`
@@ -2724,19 +2866,27 @@ async function loadFichesHistory() {
             <span>${escapeHtml(petName)}</span>
             <small style="color:var(--text-dim);">(${escapeHtml(tutorName)})</small>
             ${statusBadge}
+            ${immutableBadge}
           </div>
+          ${profLine}
           <div class="cita-motivo"><strong>Dx:</strong> ${escapeHtml(diag)}</div>
           ${friendlyLine}
+          ${adendasBlock}
           <div class="cita-time" style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem; flex-wrap:wrap; gap:0.5rem;">
             <span>📅 ${createdDate} • ID: ${fiche.id.slice(0, 8)}...</span>
             <div class="history-card-actions">
+              ${fiche.inmutable ? `
+                <button type="button" class="btn-action-small btn-history-addendum" data-fiche-id="${fiche.id}" data-pet-name="${escapeHtml(petName)}" style="font-size:0.78rem; padding:0.25rem 0.6rem; border-radius:6px; cursor:pointer; background:rgba(245,158,11,0.14); border:1px solid #f59e0b; color:#b45309; font-weight:700;">
+                  📝 Adenda
+                </button>
+              ` : ''}
               <button type="button" class="btn-action-small btn-history-summary" data-pet-name="${escapeHtml(petName)}" data-pet-id="${fiche.paciente_id || ''}" style="font-size:0.78rem; padding:0.25rem 0.6rem; border-radius:6px; cursor:pointer; background:rgba(37,99,235,0.1); border:1px solid #3b82f6; color:#2563eb; font-weight:700;">
                 🧠 Resumen Historial
               </button>
               <button type="button" class="btn-history-wa" data-fiche-id="${fiche.id}" title="Reenviar Receta por WhatsApp (1-Clic)">
                 📲 WhatsApp
               </button>
-              <a href="https://vet-api.142.132.233.38.sslip.io/api/v1/covet/fiches/${fiche.id}/receta-pdf?auto_print=1${vetQuery}" target="_blank" class="btn-action-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem; font-size:0.8rem; padding:0.25rem 0.65rem; background:rgba(13,148,136,0.12); border:1px solid var(--teal-primary,#0D9488); border-radius:6px; color:var(--teal-primary,#0D9488); font-weight:700;">
+              <a href="${pdfUrlHref}" target="_blank" class="btn-action-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:0.35rem; font-size:0.8rem; padding:0.25rem 0.65rem; background:rgba(13,148,136,0.12); border:1px solid var(--teal-primary,#0D9488); border-radius:6px; color:var(--teal-primary,#0D9488); font-weight:700;">
                 📄 Receta PDF
               </a>
             </div>
@@ -2744,6 +2894,34 @@ async function loadFichesHistory() {
         </div>
       `;
     }).join('');
+
+    fichesHistoryList.querySelectorAll('.btn-history-addendum').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const fId = btn.getAttribute('data-fiche-id');
+        const pName = btn.getAttribute('data-pet-name') || 'Paciente';
+        const nota = prompt(`Nota aclaratoria / adenda inmutable para la ficha de ${pName} (no modifica el registro original):`);
+        if (!nota || nota.trim().length < 4) return;
+        const profDefault = getVetProfesional() || 'Médico Veterinario';
+        const prof = prompt('Nombre del profesional que firma esta adenda:', profDefault);
+        if (prof === null) return;
+        try {
+          const r = await vetFetch(`${API_BASE}/api/v1/covet/fiches/${fId}/adenda`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nota: nota.trim(), profesional_responsable: (prof || profDefault).trim() })
+          });
+          if (!r.ok) {
+            const errJ = await r.json().catch(() => ({}));
+            throw new Error(errJ.detail || `HTTP ${r.status}`);
+          }
+          showToast('📝 Adenda inmutable guardada con sello HMAC.', 'success');
+          loadFichesHistory();
+        } catch (err) {
+          showToast(`Error agregando adenda: ${err.message}`, 'error');
+        }
+      });
+    });
 
     // Listener para botones de Resumen Longitudinal por paciente
     fichesHistoryList.querySelectorAll('.btn-history-summary').forEach(btn => {
@@ -2924,8 +3102,9 @@ function updateVaultUI(vault) {
 }
 
 async function loadAdminMetrics() {
+  if (!getAdminKey()) return;
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/admin/metrics`);
+    const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/metrics`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
@@ -3023,7 +3202,7 @@ if (btnAdminExportArsop) {
     logToAdminConsole(`📥 Solicitando Derecho de Portabilidad Ley 21.719 para ${clean}...`);
 
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/privacy/export/${encodeURIComponent(clean)}`);
+      const res = await adminFetch(`${API_BASE}/api/v1/covet/privacy/export/${encodeURIComponent(clean)}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || `HTTP ${res.status}`);
@@ -3082,7 +3261,7 @@ if (btnAdminTriggerBackup) {
     logToAdminConsole('⚡ Iniciando respaldo en caliente + cifrado militar AES-256 (Art. 14Ter Ley 21.719)...');
 
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/admin/backup-now`, {
+      const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/backup-now`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -3116,8 +3295,6 @@ if (btnAdminTriggerBackup) {
 // ========================================================
 // GENERADOR COMERCIAL DE MARCA BLANCA (?vet=slug)
 // ========================================================
-const COVET_ADMIN_KEY = 'CoVetSuperAdminKeySasha2026Secure!';
-
 const brandInputSlug = document.getElementById('brand-input-slug');
 const brandInputName = document.getElementById('brand-input-name');
 const brandInputSpecialty = document.getElementById('brand-input-specialty');
@@ -3126,6 +3303,8 @@ const brandInputEmail = document.getElementById('brand-input-email');
 const brandInputPhone = document.getElementById('brand-input-phone');
 const brandInputWelcome = document.getElementById('brand-input-welcome');
 const brandInputLogo = document.getElementById('brand-input-logo');
+const brandInputVetEmail = document.getElementById('brand-input-vet-email');
+const brandInputVetPassword = document.getElementById('brand-input-vet-password');
 
 function fillBrandPinInputs(data) {
   const cPin = data && data.clinic_location ? data.clinic_location : {};
@@ -3254,12 +3433,11 @@ function updateBrandOutputDisplay(slug, data) {
 }
 
 async function loadAdminBrandingList() {
-  if (!brandingChipsList) return;
+  if (!brandingChipsList || !getAdminKey()) return;
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/admin/branding`, {
+    const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/branding`, {
       headers: {
-        'Accept': 'application/json',
-        'X-Admin-Key': COVET_ADMIN_KEY
+        'Accept': 'application/json'
       }
     });
     if (!res.ok) {
@@ -3294,6 +3472,8 @@ async function loadAdminBrandingList() {
         if (brandInputPhone) brandInputPhone.value = b.whatsapp_contacto || '';
         if (brandInputWelcome) brandInputWelcome.value = b.mensaje_bienvenida || '';
         if (brandInputLogo) brandInputLogo.value = b.logo_url || '';
+        if (brandInputVetEmail) brandInputVetEmail.value = b.vet_email || '';
+        if (brandInputVetPassword) brandInputVetPassword.value = '';
         fillBrandPinInputs(b);
         if (b.color_primario) setSelectedBrandColor(b.color_primario);
 
@@ -3371,6 +3551,13 @@ async function handleSaveBranding() {
   const secondaryColor = SECONDARY_COLOR_MAP[primaryColor] || '#0F766E';
   const rawLogo = (brandInputLogo ? brandInputLogo.value : '').trim();
 
+  const vetEmailVal = (brandInputVetEmail ? brandInputVetEmail.value : '').trim();
+  const vetPasswordVal = (brandInputVetPassword ? brandInputVetPassword.value : '').trim();
+  if (vetPasswordVal && vetPasswordVal.length < 6) {
+    showToast('La contraseña de la clínica debe tener al menos 6 caracteres.', 'error');
+    return;
+  }
+
   const payload = {
     nombre_fantasia: name,
     razon_social: (brandInputSpecialty ? brandInputSpecialty.value : '').trim() || null,
@@ -3384,6 +3571,8 @@ async function handleSaveBranding() {
     whatsapp_contacto: (brandInputPhone ? brandInputPhone.value : '').trim() || null,
     mensaje_bienvenida: (brandInputWelcome ? brandInputWelcome.value : '').trim() || 'Atención médica veterinaria con trazabilidad y privacidad garantizada.',
     plan: 'PRO_WHITE_LABEL',
+    vet_email: vetEmailVal || null,
+    vet_password: vetPasswordVal || null,
     activo: true,
     dpa_aceptado: true
   };
@@ -3394,11 +3583,10 @@ async function handleSaveBranding() {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/admin/branding/${encodeURIComponent(rawSlug)}`, {
+    const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/branding/${encodeURIComponent(rawSlug)}`, {
       method: 'PUT',
       headers: {
-        'Content-Type': 'application/json',
-        'X-Admin-Key': COVET_ADMIN_KEY
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify(payload)
     });
@@ -3742,14 +3930,17 @@ async function lookupLiveCarnet(queryText = '') {
   liveCarnetResults.innerHTML = `<div style="font-size: 0.85rem; color: #64748b;">⏳ Consultando historial clínico 24/7 en vivo...</div>`;
 
   try {
-    let url = `${API_BASE}/api/v1/covet/membresias?limit=10`;
-    if (q) {
-      if (/\d{6,}/.test(q)) {
-        url += `&telefono=${encodeURIComponent(q)}`;
-      } else {
-        url += `&paciente_nombre=${encodeURIComponent(q)}`;
-      }
+    const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const digitsOnly = q.replace(/\D/g, '');
+    if (!q || digitsOnly.length < 8) {
+      liveCarnetResults.innerHTML = `
+        <div style="padding: 0.85rem; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; font-size: 0.84rem; color: #9a3412;">
+          Por privacidad (Ley N° 21.719), ingresa tu número de <strong>WhatsApp registrado</strong> (ej: +56912345678) para consultar tu Carné Clínico 24/7.
+        </div>
+      `;
+      return;
     }
+    let url = `${API_BASE}/api/v1/covet/membresias?clinica_slug=${encodeURIComponent(slug)}&telefono=${encodeURIComponent(q)}&limit=10`;
 
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -3814,9 +4005,9 @@ if (inputCarnetLookup) {
 }
 
 async function loadVetMembershipsList() {
-  if (!vetMembershipsList) return;
+  if (!vetMembershipsList || !isVetUnlocked()) return;
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/membresias?limit=25`);
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/membresias?limit=25`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const list = await res.json();
 
@@ -3874,10 +4065,10 @@ const vetRemindersList = document.getElementById('vet-reminders-list');
 const btnRefreshReminders = document.getElementById('btn-refresh-reminders');
 
 async function loadClinicalRemindersList() {
-  if (!vetRemindersList) return;
+  if (!vetRemindersList || !isVetUnlocked()) return;
   try {
     const slugQuery = activeVetSlug ? `?clinica_slug=${encodeURIComponent(activeVetSlug)}&limit=40` : '?limit=40';
-    const res = await fetch(`${API_BASE}/api/v1/covet/recordatorios${slugQuery}`);
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/recordatorios${slugQuery}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const list = Array.isArray(data.recordatorios) ? data.recordatorios : [];
@@ -3958,14 +4149,14 @@ async function loadClinicalRemindersList() {
 
     vetRemindersList.querySelectorAll('.btn-rem-manual-done').forEach(btn => {
       btn.addEventListener('click', async () => {
-        await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/mark-manual-sent`, { method: 'POST' });
+        await vetFetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/mark-manual-sent`, { method: 'POST' });
         loadClinicalRemindersList();
         showToast('Recordatorio marcado como enviado manualmente.', 'success');
       });
     });
     vetRemindersList.querySelectorAll('.btn-rem-retry-auto').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const r = await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/retry-auto`, { method: 'POST' });
+        const r = await vetFetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}/retry-auto`, { method: 'POST' });
         const d = await r.json();
         loadClinicalRemindersList();
         showToast(`Estado envío bot: ${d.status}`, 'info');
@@ -3973,7 +4164,7 @@ async function loadClinicalRemindersList() {
     });
     vetRemindersList.querySelectorAll('.btn-rem-toggle-pause').forEach(btn => {
       btn.addEventListener('click', async () => {
-        await fetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}`, {
+        await vetFetch(`${API_BASE}/api/v1/covet/recordatorios/${btn.dataset.remId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ estado: btn.dataset.nextState })
@@ -4009,10 +4200,10 @@ const inputDpaReg = document.getElementById('dpa-vet-reg');
 const inputDpaEmail = document.getElementById('dpa-vet-email');
 
 async function checkVetDPAStatus() {
-  if (!vetDpaLabel) return;
+  if (!vetDpaLabel || !isVetUnlocked()) return;
   try {
     const slugParam = activeVetSlug ? `?slug=${encodeURIComponent(activeVetSlug)}` : '';
-    const res = await fetch(`${API_BASE}/api/v1/covet/vet/dpa-status${slugParam}`);
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/dpa-status${slugParam}`);
     if (!res.ok) return;
     const data = await res.json();
     if (data.firmado) {
@@ -4062,7 +4253,7 @@ if (formSignDpa) {
         clinica_slug: activeVetSlug || null
       };
 
-      const res = await fetch(`${API_BASE}/api/v1/covet/vet/sign-dpa`, {
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/sign-dpa`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -4262,12 +4453,13 @@ let currentVetWaLink = '';
 })();
 
 async function loadEducacionTabData() {
+  if (!isVetUnlocked()) return;
   const slug = activeVetSlug || 'dra-daniela-alcazar';
   try {
     const [sigRes, cardsRes, blocksRes] = await Promise.all([
-      fetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`).catch(() => null),
-      fetch(`${API_BASE}/api/v1/covet/educacion/cards?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null),
-      fetch(`${API_BASE}/api/v1/covet/educacion/blocks?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null)
+      vetFetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`).catch(() => null),
+      vetFetch(`${API_BASE}/api/v1/covet/educacion/cards?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null),
+      vetFetch(`${API_BASE}/api/v1/covet/educacion/blocks?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null)
     ]);
 
     if (sigRes && sigRes.ok) {
@@ -4334,7 +4526,7 @@ if (btnApproveVisibleEdu) {
   btnApproveVisibleEdu.addEventListener('click', async () => {
     const slug = activeVetSlug || 'dra-daniela-alcazar';
     const esp = currentEduFilterSpecies === 'Todas' ? null : currentEduFilterSpecies;
-    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/cards/approve-bulk`, {
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/educacion/cards/approve-bulk`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clinica_slug: slug, especie: esp, aprobada: true })
@@ -4422,7 +4614,7 @@ function renderEduCardsGallery(cards) {
   eduCardsGallery.querySelectorAll('.btn-approve-edu-card').forEach(btn => {
     btn.addEventListener('click', async () => {
       const nextVal = btn.dataset.nextApproved === 'true';
-      await fetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}/approve?aprobada=${nextVal}`, { method: 'POST' });
+      await vetFetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}/approve?aprobada=${nextVal}`, { method: 'POST' });
       loadEducacionTabData();
       showToast(nextVal ? '✅ Lámina aprobada y activa en WhatsApp.' : '⏸ Lámina pausada.', 'success');
     });
@@ -4451,7 +4643,7 @@ function renderEduCardsGallery(cards) {
 
   eduCardsGallery.querySelectorAll('.btn-del-edu-card').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await fetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}`, { method: 'DELETE' });
+      await vetFetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}`, { method: 'DELETE' });
       loadEducacionTabData();
       showToast('Lámina eliminada.', 'info');
     });
@@ -4480,7 +4672,7 @@ function renderPatientBlocksList(blocks, cards) {
 
   patientBlocksList.querySelectorAll('.btn-del-block').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await fetch(`${API_BASE}/api/v1/covet/educacion/blocks/${btn.dataset.blockId}`, { method: 'DELETE' });
+      await vetFetch(`${API_BASE}/api/v1/covet/educacion/blocks/${btn.dataset.blockId}`, { method: 'DELETE' });
       loadEducacionTabData();
       showToast('Bloqueo levantado: el paciente vuelve a recibir láminas generales.', 'success');
     });
@@ -4494,7 +4686,7 @@ if (btnSaveSignature) {
     const regVal = inputSigRegistro ? inputSigRegistro.value.trim() : '';
     btnSaveSignature.disabled = true;
     try {
-      const res = await fetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`, {
+      const res = await vetFetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ firma_base64: firmaDataUrl, registro_profesional: regVal || null })
@@ -4550,7 +4742,7 @@ if (formEduCard) {
     const url = editId
       ? `${API_BASE}/api/v1/covet/educacion/cards/${encodeURIComponent(editId)}`
       : `${API_BASE}/api/v1/covet/educacion/cards`;
-    const res = await fetch(url, {
+    const res = await vetFetch(url, {
       method: editId ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4588,7 +4780,7 @@ if (formPatientBlock) {
       showToast('Completa Mascota, WhatsApp e Indicaciones personalizadas (obligatorio).', 'warning');
       return;
     }
-    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/blocks`, {
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/educacion/blocks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

@@ -7,6 +7,7 @@ import os
 import html
 import hmac
 import hashlib
+import secrets
 import time
 import uuid
 import random
@@ -25,6 +26,7 @@ from urllib.parse import urlparse, urlencode
 from zoneinfo import ZoneInfo
 from typing import List, Optional, Any, Dict, Union, Tuple
 from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, UploadFile, File, Form, Header, Request, Query
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, HTMLResponse, StreamingResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -170,12 +172,205 @@ def get_privacy_pepper() -> str:
         raise HTTPException(status_code=503, detail="Configuración de seguridad incompleta. Intenta más tarde.")
     return pepper
 
+
+_EPHEMERAL_RUNTIME_SECRET = secrets.token_hex(32)
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_auth_signing_key() -> str:
+    """Llave HMAC para tokens de sesión clínica y enlaces firmados (usa SECRET_KEY si tiene >=16 chars)."""
+    env_key = os.getenv("SECRET_KEY", "").strip()
+    if len(env_key) >= 16:
+        return env_key
+    return _EPHEMERAL_RUNTIME_SECRET
+
+
+def hash_vet_password(password: str, salt: Optional[str] = None) -> str:
+    """Deriva hash PBKDF2-HMAC-SHA256 (200k iteraciones) para credenciales de clínicas."""
+    clean = str(password or "")
+    if len(clean) < 6:
+        raise ValueError("La contraseña debe tener al menos 6 caracteres.")
+    use_salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", clean.encode("utf-8"), use_salt.encode("utf-8"), 200_000).hex()
+    return f"pbkdf2_sha256$200000${use_salt}${digest}"
+
+
+def verify_vet_password(password: str, stored_hash: Optional[str]) -> bool:
+    """Verifica una contraseña en tiempo constante contra su hash PBKDF2 almacenado."""
+    if not password or not stored_hash or "$" not in stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iters = int(parts[1])
+        salt = parts[2]
+        expected_hex = parts[3]
+    except Exception:
+        return False
+    computed = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters).hex()
+    return hmac.compare_digest(computed, expected_hex)
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(encoded: str) -> bytes:
+    pad = "=" * ((4 - len(encoded) % 4) % 4)
+    return base64.urlsafe_b64decode(encoded + pad)
+
+
+def issue_vet_session_token(
+    clinica_slug: str,
+    email: str,
+    profesional: str,
+    role: str = "vet",
+    ttl_seconds: int = 43200,
+) -> str:
+    """Emite un token HMAC-SHA256 firmado con expiración y alcance estricto por clinica_slug."""
+    now_ts = int(time.time())
+    payload = {
+        "slug": clinica_slug.strip().lower(),
+        "email": email.strip().lower(),
+        "prof": profesional.strip()[:120],
+        "role": role,
+        "iat": now_ts,
+        "exp": now_ts + int(ttl_seconds),
+    }
+    body_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    sig = hmac.new(get_auth_signing_key().encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
+    return f"{body_b64}.{_b64url_encode(sig)}"
+
+
+def decode_vet_session_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Valida firma HMAC y expiración de un token clínico; retorna None si es inválido o expirado."""
+    if not token or "." not in token:
+        return None
+    try:
+        body_b64, sig_b64 = token.strip().split(".", 1)
+        expected_sig = _b64url_encode(
+            hmac.new(get_auth_signing_key().encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
+        )
+        if not hmac.compare_digest(sig_b64, expected_sig):
+            return None
+        payload = json.loads(_b64url_decode(body_b64).decode("utf-8"))
+        if not isinstance(payload, dict) or int(payload.get("exp", 0)) < int(time.time()):
+            return None
+        if not payload.get("slug"):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def _is_valid_admin_key(x_admin_key: Optional[str]) -> bool:
+    if not x_admin_key:
+        return False
+    allowed = [k for k in (os.getenv("ADMIN_API_KEY", "").strip(), os.getenv("COVET_ADMIN_KEY", "").strip()) if k]
+    return bool(allowed and any(hmac.compare_digest(x_admin_key, exp) for exp in allowed))
+
+
+def require_vet_session(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    token: Optional[str] = Query(default=None),
+    x_admin_key: Optional[str] = Header(default=None),
+    clinica_slug: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    """Exige sesión clínica autenticada (Bearer <token> o X-Admin-Key) y fija el tenant clinica_slug."""
+    if _is_valid_admin_key(x_admin_key):
+        target_slug = (clinica_slug or "dra-daniela-alcazar").strip().lower()
+        return {"slug": target_slug, "email": "superadmin@covet.cl", "prof": "SuperAdmin CoVet", "role": "superadmin"}
+
+    raw_token = (credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None) or token
+    payload = decode_vet_session_token(raw_token)
+    if not payload:
+        raise HTTPException(
+            status_code=401,
+            detail="Sesión clínica requerida o expirada. Inicia sesión en el Portal Veterinario.",
+        )
+    return payload
+
+
+def _sign_resource_token(resource_type: str, resource_id: str, clinica_slug: str, exp_ts: int) -> str:
+    msg = f"{resource_type}|{resource_id}|{clinica_slug.strip().lower()}|{int(exp_ts)}".encode("utf-8")
+    return hmac.new(get_auth_signing_key().encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _verify_resource_sig(resource_type: str, resource_id: str, clinica_slug: str, sig: Optional[str], exp: Optional[int]) -> bool:
+    if not sig or not exp or int(exp) < int(time.time()):
+        return False
+    expected = _sign_resource_token(resource_type, resource_id, clinica_slug, int(exp))
+    return hmac.compare_digest(sig.strip(), expected)
+
+
+def _build_signed_receta_urls(fiche_id: Union[str, uuid.UUID], clinica_slug: str, ttl_seconds: int = 7 * 86400) -> Tuple[str, str]:
+    """Devuelve (receta_html_url, receta_pdf_url) firmadas con expiración para WhatsApp y panel médico."""
+    fid = str(fiche_id)
+    slug = (clinica_slug or "dra-daniela-alcazar").strip().lower()
+    exp_ts = int(time.time()) + int(ttl_seconds)
+    sig_html = _sign_resource_token("receta_html", fid, slug, exp_ts)
+    sig_pdf = _sign_resource_token("receta_pdf", fid, slug, exp_ts)
+    qs_html = urlencode({"vet": slug, "exp": exp_ts, "sig": sig_html})
+    qs_pdf = urlencode({"vet": slug, "exp": exp_ts, "sig": sig_pdf})
+    return (
+        f"/api/v1/covet/fiches/{fid}/receta-pdf?{qs_html}",
+        f"/api/v1/covet/fiches/{fid}/receta.pdf?{qs_pdf}",
+    )
+
+
+def _build_signed_comprobante_url(cita_id: int, clinica_slug: str, ttl_seconds: int = 12 * 3600) -> str:
+    slug = (clinica_slug or "dra-daniela-alcazar").strip().lower()
+    exp_ts = int(time.time()) + int(ttl_seconds)
+    sig = _sign_resource_token("comprobante", str(cita_id), slug, exp_ts)
+    return f"/api/v1/covet/citas/{cita_id}/comprobante?{urlencode({'vet': slug, 'exp': exp_ts, 'sig': sig})}"
+
+
+def record_clinical_audit(
+    db: Session,
+    clinica_slug: str,
+    actor: str,
+    accion: str,
+    entidad: str,
+    entidad_id: Any,
+    detalle: str = "",
+) -> None:
+    """Registra de forma inmutable (append-only) acciones sensibles para evitar malversación en cuentas compartidas."""
+    try:
+        entry = ClinicalAuditLogDB(
+            clinica_slug=(clinica_slug or "dra-daniela-alcazar").strip().lower()[:60],
+            actor=(actor or "Sistema")[:120],
+            accion=(accion or "ACTION")[:60],
+            entidad=(entidad or "entidad")[:40],
+            entidad_id=str(entidad_id)[:80],
+            detalle=(detalle or "")[:500],
+            created_at=datetime.datetime.utcnow(),
+        )
+        db.add(entry)
+    except Exception as exc:
+        logger.warning(f"[AuditLog] No se pudo registrar auditoría {accion}: {exc}")
+
+
+def _query_tutor_by_phone(db: Session, clean_phone: str, clinica_slug: Optional[str]) -> Optional["TutorDB"]:
+    """Busca un tutor estrictamente dentro del tenant `clinica_slug` (evita colisión entre clínicas)."""
+    if clinica_slug:
+        return (
+            db.query(TutorDB)
+            .filter(
+                TutorDB.clinica_slug == clinica_slug.strip().lower(),
+                TutorDB.telefono == clean_phone,
+            )
+            .first()
+        )
+    return db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+
 # -------------------------------------------------------------
 # 1. Modelos ORM (SQLAlchemy 2.0)
 # -------------------------------------------------------------
 class TutorDB(Base):
     __tablename__ = "tutores"
     id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
     nombre = Column(String(100), nullable=False)
     telefono = Column(String(20), nullable=False, index=True)
     email = Column(String(100), nullable=True)
@@ -199,6 +394,7 @@ class TutorDB(Base):
 class PacienteDB(Base):
     __tablename__ = "pacientes"
     id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
     tutor_id = Column(Integer, ForeignKey("tutores.id"), nullable=False)
     nombre = Column(String(60), nullable=False)
     especie = Column(String(40), nullable=False)
@@ -237,7 +433,8 @@ class CitaDB(Base):
     monto_pago = Column(Float, default=0.0)
     pago_estado = Column(String(30), default="PENDING") # PENDING, SIMULATED_PAID, PAID_GATEWAY
     pago_metodo = Column(String(30), nullable=True)
-    clinica_slug = Column(String(60), nullable=True, index=True)  # Marca blanca que originó la reserva
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)  # Marca blanca que originó la reserva
+    profesional_responsable = Column(String(120), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     paciente = relationship("PacienteDB", back_populates="citas")
     fiches = relationship("MedicalFicheDB", back_populates="cita")
@@ -245,9 +442,11 @@ class CitaDB(Base):
 class MedicalFicheDB(Base):
     __tablename__ = "medical_fiches"
     id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
     cita_id = Column(Integer, ForeignKey("citas.id"), nullable=True)
     tutor_id = Column(Integer, ForeignKey("tutores.id"), nullable=True)
     paciente_id = Column(Integer, ForeignKey("pacientes.id"), nullable=True)
+    profesional_responsable = Column(String(120), nullable=True)
     texto_transcrito_original = Column(Text, nullable=True)
     json_estructurado = Column(JSONB, nullable=True)
     estado_procesamiento = Column(String(30), default="PENDING")
@@ -260,6 +459,33 @@ class MedicalFicheDB(Base):
     tutor = relationship("TutorDB", back_populates="fiches")
     paciente = relationship("PacienteDB", back_populates="fiches")
     cita = relationship("CitaDB", back_populates="fiches")
+    adendas = relationship("MedicalFicheAddendumDB", back_populates="fiche", order_by="MedicalFicheAddendumDB.created_at")
+
+
+class MedicalFicheAddendumDB(Base):
+    """Nota aclaratoria / adenda inmutable para corregir o complementar fichas ya firmadas sin alterar el original."""
+    __tablename__ = "medical_fiche_addenda"
+    id = Column(Integer, primary_key=True, index=True)
+    fiche_id = Column(PG_UUID(as_uuid=True), ForeignKey("medical_fiches.id"), nullable=False, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    profesional_responsable = Column(String(120), nullable=False)
+    nota = Column(Text, nullable=False)
+    sello_hmac = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    fiche = relationship("MedicalFicheDB", back_populates="adendas")
+
+
+class ClinicalAuditLogDB(Base):
+    """Bitácora inmutable (append-only) de acciones críticas para trazabilidad anti-malversación."""
+    __tablename__ = "clinical_audit_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    actor = Column(String(120), nullable=False)
+    accion = Column(String(60), nullable=False, index=True)
+    entidad = Column(String(40), nullable=False)
+    entidad_id = Column(String(80), nullable=False)
+    detalle = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
 class AuditoriaArcoDB(Base):
     """Tabla aislada de auditoría ARCO para defensa legal con HMAC conforme a Ley 21.719"""
@@ -296,6 +522,8 @@ class ClinicaMarcaDB(Base):
     whatsapp_contacto = Column(String(20), nullable=True)
     mensaje_bienvenida = Column(String(200), nullable=True)
     plan = Column(String(30), default="PRO_WHITE_LABEL")
+    vet_email = Column(String(120), nullable=True, index=True)
+    password_hash = Column(String(256), nullable=True)
     activo = Column(Boolean, default=True)
     dpa_aceptado = Column(Boolean, default=False)
     fecha_dpa = Column(DateTime, nullable=True)
@@ -480,16 +708,67 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE tutores ADD COLUMN IF NOT EXISTS consentimiento_ia BOOLEAN DEFAULT FALSE;"))
             conn.execute(text("ALTER TABLE tutores ADD COLUMN IF NOT EXISTS fecha_consentimiento_ia TIMESTAMP;"))
 
-            # Cola de reintentos n8n y trazabilidad de marca blanca
+            # Cola de reintentos n8n y trazabilidad de marca blanca + aislamiento multi-tenant (Día 1)
+            conn.execute(text("ALTER TABLE tutores ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar';"))
+            conn.execute(text("ALTER TABLE pacientes ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar';"))
+            conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar';"))
+            conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS profesional_responsable VARCHAR(120);"))
             conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS n8n_intentos INTEGER DEFAULT 0;"))
             conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS n8n_ultimo_intento TIMESTAMP;"))
-            conn.execute(text("ALTER TABLE citas ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60);"))
+            conn.execute(text("ALTER TABLE citas ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60) DEFAULT 'dra-daniela-alcazar';"))
+            conn.execute(text("ALTER TABLE citas ADD COLUMN IF NOT EXISTS profesional_responsable VARCHAR(120);"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS vet_email VARCHAR(120);"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS password_hash VARCHAR(256);"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_base64 TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_url TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS clinic_location_json JSONB;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS emergency_location_json JSONB;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS firma_base64 TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS registro_profesional VARCHAR(120);"))
+
+            # Backfill seguro hacia dra-daniela-alcazar para datos existentes sin clinica_slug
+            conn.execute(text("UPDATE tutores SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
+            conn.execute(text("UPDATE pacientes SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
+            conn.execute(text("UPDATE medical_fiches SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
+            conn.execute(text("UPDATE citas SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
+
+            # Permitir que un mismo teléfono exista de forma aislada en Clínica A y Clínica B
+            conn.execute(text("ALTER TABLE tutores DROP CONSTRAINT IF EXISTS tutores_telefono_key;"))
+            conn.execute(text("DROP INDEX IF EXISTS ix_tutores_telefono_unique;"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tutores_clinica_telefono ON tutores (clinica_slug, telefono);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pacientes_clinica ON pacientes (clinica_slug);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_fiches_clinica ON medical_fiches (clinica_slug);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_citas_clinica ON citas (clinica_slug);"))
+
+            # Adendas inmutables sobre fichas clínicas confirmadas
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS medical_fiche_addenda (
+                    id SERIAL PRIMARY KEY,
+                    fiche_id UUID NOT NULL REFERENCES medical_fiches(id),
+                    clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar',
+                    profesional_responsable VARCHAR(120) NOT NULL,
+                    nota TEXT NOT NULL,
+                    sello_hmac VARCHAR(64) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+                );
+            """))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_fiche_addenda_fiche ON medical_fiche_addenda (fiche_id);"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_fiche_addenda_clinica ON medical_fiche_addenda (clinica_slug);"))
+
+            # Bitácora inmutable (append-only) anti-malversación para cuentas compartidas
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS clinical_audit_logs (
+                    id SERIAL PRIMARY KEY,
+                    clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar',
+                    actor VARCHAR(120) NOT NULL,
+                    accion VARCHAR(60) NOT NULL,
+                    entidad VARCHAR(40) NOT NULL,
+                    entidad_id VARCHAR(80) NOT NULL,
+                    detalle TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+                );
+            """))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_audit_logs_clinica_fecha ON clinical_audit_logs (clinica_slug, created_at DESC);"))
 
             # Tabla aislada de auditoría ARCO (Defensa legal con HMAC)
             conn.execute(text("""
@@ -632,7 +911,7 @@ def run_safe_migrations(engine_instance):
 
             # Función segura para supresión en cascada atómica (Ley 21.719: Tutores + Fichas + Citas)
             conn.execute(text("""
-                CREATE OR REPLACE FUNCTION anonimizar_tutor(p_telefono TEXT, p_secret_pepper TEXT)
+                CREATE OR REPLACE FUNCTION anonimizar_tutor_tenant(p_telefono TEXT, p_secret_pepper TEXT, p_clinica_slug TEXT DEFAULT NULL)
                 RETURNS TEXT AS $$
                 DECLARE
                     v_tutor_id INT;
@@ -640,9 +919,17 @@ def run_safe_migrations(engine_instance):
                     v_hmac TEXT;
                     v_hash_corto TEXT;
                 BEGIN
-                    SELECT id INTO v_tutor_id 
-                    FROM tutores 
-                    WHERE telefono = p_telefono;
+                    IF p_clinica_slug IS NOT NULL AND p_clinica_slug <> '' THEN
+                        SELECT id INTO v_tutor_id
+                        FROM tutores
+                        WHERE telefono = p_telefono AND clinica_slug = p_clinica_slug
+                        LIMIT 1;
+                    ELSE
+                        SELECT id INTO v_tutor_id
+                        FROM tutores
+                        WHERE telefono = p_telefono
+                        LIMIT 1;
+                    END IF;
 
                     IF v_tutor_id IS NULL THEN
                         RETURN 'TUTOR_NO_ENCONTRADO';
@@ -672,7 +959,7 @@ def run_safe_migrations(engine_instance):
                     -- 3. Limpiar en cascada medical_fiches vinculadas a este tutor
                     UPDATE medical_fiches
                     SET texto_transcrito_original = '[TRANSCRIPCIÓN ELIMINADA POR EJERCICIO DE DERECHO DE SUPRESIÓN LEY 21.719 - SE CONSERVA ESTRUCTURA CLÍNICA DISOCIADA]',
-                        json_estructurado = CASE 
+                        json_estructurado = CASE
                             WHEN json_estructurado IS NOT NULL THEN
                                 json_estructurado || '{"tutor_nombre": "ANONIMIZADO", "tutor_telefono": "ANONIMIZADO"}'::jsonb
                             ELSE NULL
@@ -682,7 +969,7 @@ def run_safe_migrations(engine_instance):
                     -- 4. Limpiar en cascada citas asociadas a pacientes de este tutor
                     UPDATE citas
                     SET motivo = 'CONSULTA CLÍNICA (TITULAR ANONIMIZADO LEY 21.719)',
-                        sintomas_triaje = CASE 
+                        sintomas_triaje = CASE
                             WHEN sintomas_triaje IS NOT NULL THEN
                                 (sintomas_triaje - 'tutor_nombre' - 'tutor_telefono' - 'telefono' - 'direccion') || '{"tutor_nombre": "ANONIMIZADO", "tutor_telefono": "ANONIMIZADO"}'::jsonb
                             ELSE NULL
@@ -690,6 +977,15 @@ def run_safe_migrations(engine_instance):
                     WHERE paciente_id IN (SELECT id FROM pacientes WHERE tutor_id = v_tutor_id);
 
                     RETURN v_ticket;
+                END;
+                $$ LANGUAGE plpgsql;
+            """))
+
+            conn.execute(text("""
+                CREATE OR REPLACE FUNCTION anonimizar_tutor(p_telefono TEXT, p_secret_pepper TEXT)
+                RETURNS TEXT AS $$
+                BEGIN
+                    RETURN anonimizar_tutor_tenant(p_telefono, p_secret_pepper, NULL);
                 END;
                 $$ LANGUAGE plpgsql;
             """))
@@ -1298,6 +1594,11 @@ class SOAPFicheSchema(BaseModel):
         default=True,
         description="Confirmación del veterinario de que el tutor autorizó en consulta el registro clínico digital y envío de su receta por WhatsApp (Ley 21.719)"
     )
+    profesional_responsable: Optional[str] = Field(
+        default="",
+        max_length=120,
+        description="Nombre del médico veterinario de turno que atendió y firma la ficha (obligatorio en cuenta compartida)"
+    )
     recordatorios_sugeridos: List["SOAPReminderCandidateSchema"] = Field(
         default_factory=list,
         description=(
@@ -1558,6 +1859,7 @@ def persist_multi_soap_fiches(
     for extra_idx in range(1, len(validated_list)):
         sibling = MedicalFicheDB(
             id=uuid.uuid4(),
+            clinica_slug=primary_fiche.clinica_slug or "dra-daniela-alcazar",
             cita_id=primary_fiche.cita_id,
             tutor_id=defaults.get("tutor_id"),
             estado_procesamiento="READY_FOR_REVIEW",
@@ -1671,6 +1973,7 @@ def process_voice_fiche(task_id: uuid.UUID, audio_bytes: bytes, filename: str):
             defaults=cita_defaults
         )
         broadcast_clinical_event("SOAP_READY_FOR_REVIEW", {
+            "clinica_slug": fiche.clinica_slug or "dra-daniela-alcazar",
             "task_id": str(fiche.id),
             "patient_count": len(all_fiches),
             "patients": [s.paciente_nombre for s in validated_list]
@@ -2298,17 +2601,40 @@ def health(force: bool = Query(default=False), db: Session = Depends(get_db)):
 # 5. Endpoints del Ciclo Clínico CoVet
 # -------------------------------------------------------------
 
+def _serialize_addendum(ad: MedicalFicheAddendumDB) -> Dict[str, Any]:
+    return {
+        "id": ad.id,
+        "fiche_id": str(ad.fiche_id),
+        "profesional_responsable": ad.profesional_responsable,
+        "nota": ad.nota,
+        "sello_hmac": ad.sello_hmac,
+        "created_at": ad.created_at.isoformat() if ad.created_at else None,
+    }
+
+
+class FicheAddendumCreateRequest(BaseModel):
+    nota: str = Field(..., min_length=4, max_length=2500)
+    profesional_responsable: Optional[str] = Field(default=None, max_length=120)
+
+
 @app.post("/api/v1/covet/transcribe", status_code=202)
 async def transcribir_audio_consulta(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     cita_id: Optional[int] = Form(None),
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db)
 ):
     """
     Recibe un audio de dictado médico (móvil o desktop), crea la ficha en estado PENDING,
     agenda la tarea asíncrona de transcripción/estructuración y responde de inmediato con 202 Accepted.
     """
+    clinica_slug = session["slug"]
+    if cita_id is not None:
+        cita_ref = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
+        if not cita_ref or (cita_ref.clinica_slug or "dra-daniela-alcazar").lower() != clinica_slug:
+            raise HTTPException(status_code=404, detail="Cita no encontrada para esta clínica.")
+
     contents = await file.read()
     if not contents or len(contents) == 0:
         raise HTTPException(status_code=400, detail="El archivo de audio está vacío.")
@@ -2320,10 +2646,12 @@ async def transcribir_audio_consulta(
     filename = file.filename or "dictado.webm"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "webm"
 
-    # Crear registro inicial en PostgreSQL
+    # Crear registro inicial en PostgreSQL aislado por clinica_slug
     fiche = MedicalFicheDB(
         id=fiche_id,
+        clinica_slug=clinica_slug,
         cita_id=cita_id,
+        profesional_responsable=session.get("prof"),
         estado_procesamiento="PENDING"
     )
     db.add(fiche)
@@ -2335,6 +2663,7 @@ async def transcribir_audio_consulta(
 
     return {
         "task_id": str(fiche.id),
+        "clinica_slug": clinica_slug,
         "status": "PENDING",
         "message": "Audio recibido. Procesamiento iniciado en segundo plano."
     }
@@ -2345,15 +2674,26 @@ class StructureTextRequest(BaseModel):
 
 
 @app.post("/api/v1/covet/structure-text")
-def estructurar_texto_consulta(req: StructureTextRequest, db: Session = Depends(get_db)):
+def estructurar_texto_consulta(
+    req: StructureTextRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
     Estructura directamente un dictado en texto hacia 1 o múltiples fichas SOAP (separación multi-paciente).
-    Ideal para pruebas o dictado por teclado/voz del dispositivo.
     """
+    clinica_slug = session["slug"]
+    if req.cita_id is not None:
+        cita_ref = db.query(CitaDB).filter(CitaDB.id == req.cita_id).first()
+        if not cita_ref or (cita_ref.clinica_slug or "dra-daniela-alcazar").lower() != clinica_slug:
+            raise HTTPException(status_code=404, detail="Cita no encontrada para esta clínica.")
+
     fiche_id = uuid.uuid4()
     fiche = MedicalFicheDB(
         id=fiche_id,
+        clinica_slug=clinica_slug,
         cita_id=req.cita_id,
+        profesional_responsable=session.get("prof"),
         estado_procesamiento="PROCESSING",
         texto_transcrito_original=req.transcript_text.strip()
     )
@@ -2376,11 +2716,12 @@ def estructurar_texto_consulta(req: StructureTextRequest, db: Session = Depends(
             defaults=cita_defaults
         )
         broadcast_clinical_event("SOAP_READY_FOR_REVIEW", {
+            "clinica_slug": clinica_slug,
             "task_id": str(fiche.id),
             "patient_count": len(all_fiches),
             "patients": [s.paciente_nombre for s in validated_list]
         })
-        return obtener_estado_ficha(fiche.id, db)
+        return _build_fiche_detail_payload(db, fiche)
     except Exception as e:
         fiche.estado_procesamiento = "FAILED"
         fiche.error_detalle = str(e)
@@ -2388,25 +2729,20 @@ def estructurar_texto_consulta(req: StructureTextRequest, db: Session = Depends(
         raise HTTPException(status_code=500, detail=f"Error estructurando dictado: {e}")
 
 
-@app.get("/api/v1/covet/fiches/{task_id}")
-def obtener_estado_ficha(task_id: uuid.UUID, db: Session = Depends(get_db)):
-    """
-    Retorna el estado de procesamiento y contenido de la ficha para alimentar el polling del Frontend.
-    Si el dictado contenía múltiples pacientes, incluye `sibling_fiches` con todas las fichas separadas.
-    """
-    fiche = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == task_id).first()
-    if not fiche:
-        raise HTTPException(status_code=404, detail="Ficha clínica no encontrada")
-
+def _build_fiche_detail_payload(db: Session, fiche: MedicalFicheDB) -> Dict[str, Any]:
     json_est = fiche.json_estructurado if isinstance(fiche.json_estructurado, dict) else {}
     group_meta = json_est.get("_multi_patient_group", [])
     sibling_fiches: List[Dict[str, Any]] = []
+    fiche_slug = (fiche.clinica_slug or "dra-daniela-alcazar").strip().lower()
 
     if isinstance(group_meta, list) and len(group_meta) > 1:
         for item in group_meta:
             try:
                 sib_uuid = uuid.UUID(str(item.get("id")))
-                sib = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == sib_uuid).first()
+                sib = db.query(MedicalFicheDB).filter(
+                    MedicalFicheDB.id == sib_uuid,
+                    MedicalFicheDB.clinica_slug == fiche_slug,
+                ).first()
                 if sib:
                     sibling_fiches.append({
                         "id": str(sib.id),
@@ -2415,82 +2751,166 @@ def obtener_estado_ficha(task_id: uuid.UUID, db: Session = Depends(get_db)):
                         "cita_id": sib.cita_id,
                         "tutor_id": sib.tutor_id,
                         "paciente_id": sib.paciente_id,
+                        "profesional_responsable": sib.profesional_responsable,
                         "estado_procesamiento": sib.estado_procesamiento,
                         "texto_transcrito_original": sib.texto_transcrito_original,
-                        "json_estructurado": sib.json_estructurado
+                        "json_estructurado": sib.json_estructurado,
+                        "fecha_confirmacion": sib.fecha_confirmacion.isoformat() if sib.fecha_confirmacion else None,
                     })
             except Exception:
                 continue
 
     tutor_obj = db.query(TutorDB).filter(TutorDB.id == fiche.tutor_id).first() if fiche.tutor_id else None
+    adendas_rows = (
+        db.query(MedicalFicheAddendumDB)
+        .filter(MedicalFicheAddendumDB.fiche_id == fiche.id)
+        .order_by(MedicalFicheAddendumDB.created_at.asc())
+        .all()
+    )
+    html_url, bin_url = _build_signed_receta_urls(fiche.id, fiche_slug)
     return {
         "id": str(fiche.id),
+        "clinica_slug": fiche_slug,
         "cita_id": fiche.cita_id,
         "tutor_id": fiche.tutor_id,
         "tutor_email": tutor_obj.email if tutor_obj else json_est.get("tutor_email", ""),
         "paciente_id": fiche.paciente_id,
+        "profesional_responsable": fiche.profesional_responsable or json_est.get("profesional_responsable", ""),
+        "inmutable": bool(fiche.fecha_confirmacion),
+        "adendas": [_serialize_addendum(a) for a in adendas_rows],
         "estado_procesamiento": fiche.estado_procesamiento,
         "texto_transcrito_original": fiche.texto_transcrito_original,
         "json_estructurado": fiche.json_estructurado,
         "sibling_fiches": sibling_fiches,
         "multi_patient_count": len(sibling_fiches) if len(sibling_fiches) > 1 else 1,
+        "receta_pdf_url": html_url,
+        "receta_bin_pdf_url": bin_url,
         "error_detalle": fiche.error_detalle,
         "fecha_creacion": fiche.fecha_creacion.isoformat() if fiche.fecha_creacion else None,
         "fecha_confirmacion": fiche.fecha_confirmacion.isoformat() if fiche.fecha_confirmacion else None
     }
 
+
+@app.get("/api/v1/covet/fiches/{task_id}")
+def obtener_estado_ficha(
+    task_id: uuid.UUID,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    """
+    Retorna el estado de procesamiento y contenido de la ficha aislado al tenant de la sesión.
+    """
+    clinica_slug = session["slug"]
+    fiche = db.query(MedicalFicheDB).filter(
+        MedicalFicheDB.id == task_id,
+        MedicalFicheDB.clinica_slug == clinica_slug,
+    ).first()
+    if not fiche:
+        raise HTTPException(status_code=404, detail="Ficha clínica no encontrada")
+    return _build_fiche_detail_payload(db, fiche)
+
 @app.get("/api/v1/covet/fiches")
-def listar_fichas_clinicas(limit: int = 25, db: Session = Depends(get_db)):
+def listar_fichas_clinicas(
+    limit: int = 25,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
-    Retorna las últimas fichas clínicas registradas para alimentar el historial del Frontend.
+    Retorna las últimas fichas clínicas de la clínica autenticada (aislamiento multi-tenant).
     """
-    fiches = db.query(MedicalFicheDB).order_by(MedicalFicheDB.fecha_creacion.desc()).limit(limit).all()
-    return [
-        {
+    clinica_slug = session["slug"]
+    fiches = (
+        db.query(MedicalFicheDB)
+        .filter(MedicalFicheDB.clinica_slug == clinica_slug)
+        .order_by(MedicalFicheDB.fecha_creacion.desc())
+        .limit(limit)
+        .all()
+    )
+    fiche_ids = [f.id for f in fiches]
+    addenda_map: Dict[str, List[Dict[str, Any]]] = {}
+    if fiche_ids:
+        all_ads = (
+            db.query(MedicalFicheAddendumDB)
+            .filter(MedicalFicheAddendumDB.fiche_id.in_(fiche_ids))
+            .order_by(MedicalFicheAddendumDB.created_at.asc())
+            .all()
+        )
+        for ad in all_ads:
+            addenda_map.setdefault(str(ad.fiche_id), []).append(_serialize_addendum(ad))
+
+    results = []
+    for f in fiches:
+        html_url, bin_url = _build_signed_receta_urls(f.id, clinica_slug)
+        j = f.json_estructurado if isinstance(f.json_estructurado, dict) else {}
+        results.append({
             "id": str(f.id),
+            "clinica_slug": f.clinica_slug or clinica_slug,
             "cita_id": f.cita_id,
             "tutor_id": f.tutor_id,
             "paciente_id": f.paciente_id,
+            "profesional_responsable": f.profesional_responsable or j.get("profesional_responsable", ""),
+            "inmutable": bool(f.fecha_confirmacion),
+            "adendas": addenda_map.get(str(f.id), []),
             "estado_procesamiento": f.estado_procesamiento,
             "json_estructurado": f.json_estructurado,
+            "receta_pdf_url": html_url,
+            "receta_bin_pdf_url": bin_url,
             "fecha_creacion": f.fecha_creacion.isoformat() if f.fecha_creacion else None,
             "fecha_confirmacion": f.fecha_confirmacion.isoformat() if f.fecha_confirmacion else None
-        }
-        for f in fiches
-    ]
+        })
+    return results
 
 @app.put("/api/v1/covet/fiches/{task_id}/confirm")
 def confirmar_y_enviar_ficha(
     task_id: uuid.UUID,
     payload: SOAPFicheSchema,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db)
 ):
     """
-    Valida y guarda la ficha editada por el veterinario:
-    1. Ejecuta upsert en tutores (por teléfono) y pacientes (por nombre y tutor).
-    2. Actualiza medical_fiches vinculando las llaves foráneas.
-    3. Dispara webhook a n8n para envío de WhatsApp (con tolerancia a fallos).
+    Valida y guarda la ficha editada por el veterinario (una sola vez: post-confirmación es inmutable):
+    1. Ejecuta upsert en tutores y pacientes dentro del clinica_slug autenticado.
+    2. Registra profesional_responsable y fecha_confirmacion + audit_log inmutable.
+    3. Dispara WhatsApp, Correo $0 y n8n con URLs firmadas.
     """
+    clinica_slug = session["slug"]
     if not payload.tutor_telefono or not payload.tutor_telefono.strip():
         raise HTTPException(
             status_code=400,
             detail="El teléfono del tutor es obligatorio para confirmar la ficha y activar los recordatorios por WhatsApp."
         )
 
-    fiche = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == task_id).first()
+    fiche = db.query(MedicalFicheDB).filter(
+        MedicalFicheDB.id == task_id,
+        MedicalFicheDB.clinica_slug == clinica_slug,
+    ).first()
     if not fiche:
         raise HTTPException(status_code=404, detail="Ficha clínica no encontrada")
 
-    payload = ensure_friendly_tutor_summary(payload)
+    # Regla anti-malversación (cuentas compartidas): ficha firmada/confirmada es INMUTABLE
+    if fiche.fecha_confirmacion is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Esta ficha clínica ya fue confirmada y es inmutable. Para corregir o complementar datos, agrega una Adenda / Nota Aclaratoria."
+        )
 
-    # 1. Sincronización Relacional: Tutor (Upsert)
+    payload = ensure_friendly_tutor_summary(payload)
+    prof_resp = (payload.profesional_responsable or session.get("prof") or "Profesional Clínico").strip()[:120]
+    payload.profesional_responsable = prof_resp
+
+    # 1. Sincronización Relacional: Tutor (Upsert dentro del tenant)
     clean_phone = payload.tutor_telefono.strip()
     clean_tutor_name = payload.tutor_nombre.strip() if payload.tutor_nombre else "Por definir"
     clean_tutor_email = _extract_valid_email(payload.tutor_email)
 
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
     if not tutor:
-        tutor = TutorDB(nombre=clean_tutor_name, telefono=clean_phone, email=clean_tutor_email)
+        tutor = TutorDB(
+            clinica_slug=clinica_slug,
+            nombre=clean_tutor_name,
+            telefono=clean_phone,
+            email=clean_tutor_email,
+        )
         db.add(tutor)
         db.commit()
         db.refresh(tutor)
@@ -2517,15 +2937,17 @@ def confirmar_y_enviar_ficha(
             tutor.activo_whatsapp = True
             db.commit()
 
-    # 2. Sincronización Relacional: Paciente (Upsert por nombre y tutor)
+    # 2. Sincronización Relacional: Paciente (Upsert por nombre y tutor dentro del tenant)
     clean_pet_name = payload.paciente_nombre.strip()
     paciente = db.query(PacienteDB).filter(
+        PacienteDB.clinica_slug == clinica_slug,
         PacienteDB.tutor_id == tutor.id,
         PacienteDB.nombre.ilike(clean_pet_name)
     ).first()
 
     if not paciente:
         paciente = PacienteDB(
+            clinica_slug=clinica_slug,
             tutor_id=tutor.id,
             nombre=clean_pet_name,
             especie=payload.especie,
@@ -2562,19 +2984,32 @@ def confirmar_y_enviar_ficha(
                     ),
                 )
 
+    fiche.clinica_slug = clinica_slug
     fiche.tutor_id = tutor.id
     fiche.paciente_id = paciente.id
+    fiche.profesional_responsable = prof_resp
     fiche.json_estructurado = new_json
     fiche.fecha_confirmacion = now
     fiche.n8n_intentos = 0
     fiche.n8n_ultimo_intento = None
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clinica_slug,
+        actor=prof_resp,
+        accion="FICHA_CONFIRMADA",
+        entidad="medical_fiches",
+        entidad_id=str(fiche.id),
+        detalle=f"Paciente: {paciente.nombre} | Tutor: {tutor.nombre} | Cuenta sesión: {session.get('email')}",
+    )
     db.commit()
 
-    clinica_slug_ficha = "dra-daniela-alcazar"
+    clinica_slug_ficha = clinica_slug
     if fiche.cita_id:
-        cita_ref = db.query(CitaDB).filter(CitaDB.id == fiche.cita_id).first()
-        if cita_ref and cita_ref.clinica_slug:
-            clinica_slug_ficha = cita_ref.clinica_slug
+        cita_ref = db.query(CitaDB).filter(CitaDB.id == fiche.cita_id, CitaDB.clinica_slug == clinica_slug).first()
+        if cita_ref:
+            cita_ref.profesional_responsable = prof_resp
+            if cita_ref.clinica_slug:
+                clinica_slug_ficha = cita_ref.clinica_slug
 
     recordatorios_creados = sync_reminders_for_confirmed_fiche(
         db=db,
@@ -2611,11 +3046,13 @@ def confirmar_y_enviar_ficha(
     db.refresh(fiche)
 
     broadcast_clinical_event("FICHE_CONFIRMED", {
+        "clinica_slug": clinica_slug_ficha,
         "fiche_id": str(fiche.id),
         "paciente_id": paciente.id,
         "paciente_nombre": paciente.nombre,
         "tutor_nombre": tutor.nombre,
         "tutor_email": tutor.email,
+        "profesional_responsable": prof_resp,
         "recordatorios_count": len(recordatorios_creados),
         "receta_wa_status": receta_wa_status,
         "email_doc_status": email_doc_status,
@@ -2634,22 +3071,118 @@ def confirmar_y_enviar_ficha(
     if email_doc_status == "EMAIL_SENT":
         message += " Documentos y PDF enviados al correo del tutor."
 
+    signed_html_url, signed_bin_url = _build_signed_receta_urls(fiche.id, clinica_slug_ficha)
+
     return {
         "status": "success",
         "task_id": str(fiche.id),
         "fiche_id": str(fiche.id),
+        "clinica_slug": clinica_slug_ficha,
+        "profesional_responsable": prof_resp,
         "estado_procesamiento": fiche.estado_procesamiento,
         "tutor_id": tutor.id,
         "tutor_email": tutor.email,
         "paciente_id": paciente.id,
         "n8n_dispatched": n8n_dispatched,
         "n8n_detail": n8n_error,
-        "receta_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta-pdf",
-        "receta_bin_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta.pdf",
+        "receta_pdf_url": signed_html_url,
+        "receta_bin_pdf_url": signed_bin_url,
         "receta_wa_status": receta_wa_status,
         "email_doc_status": email_doc_status,
         "recordatorios_creados": recordatorios_creados,
         "message": message
+    }
+
+
+@app.post("/api/v1/covet/fiches/{task_id}/adenda")
+def agregar_adenda_inmutable_ficha(
+    task_id: uuid.UUID,
+    req: FicheAddendumCreateRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    """Agrega una Nota Aclaratoria / Adenda inmutable sobre una ficha ya firmada sin alterar el registro original."""
+    clinica_slug = session["slug"]
+    fiche = db.query(MedicalFicheDB).filter(
+        MedicalFicheDB.id == task_id,
+        MedicalFicheDB.clinica_slug == clinica_slug,
+    ).first()
+    if not fiche:
+        raise HTTPException(status_code=404, detail="Ficha clínica no encontrada.")
+    if fiche.fecha_confirmacion is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Esta ficha aún no está confirmada; puedes editarla directamente antes de confirmar.",
+        )
+    ahora = datetime.datetime.utcnow()
+    prof_name = (req.profesional_responsable or session.get("prof") or "Profesional Clínico").strip()[:120]
+    clean_nota = req.nota.strip()
+    seal_src = f"{fiche.id}|{clinica_slug}|{prof_name}|{ahora.isoformat()}|{clean_nota}".encode("utf-8")
+    sello = hmac.new(get_auth_signing_key().encode("utf-8"), seal_src, hashlib.sha256).hexdigest()
+
+    adenda = MedicalFicheAddendumDB(
+        fiche_id=fiche.id,
+        clinica_slug=clinica_slug,
+        profesional_responsable=prof_name,
+        nota=clean_nota,
+        sello_hmac=sello,
+        created_at=ahora,
+    )
+    db.add(adenda)
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clinica_slug,
+        actor=prof_name,
+        accion="ADENDA_CREADA",
+        entidad="medical_fiches",
+        entidad_id=str(fiche.id),
+        detalle=clean_nota[:300],
+    )
+    db.commit()
+    db.refresh(adenda)
+    all_ads = (
+        db.query(MedicalFicheAddendumDB)
+        .filter(MedicalFicheAddendumDB.fiche_id == fiche.id)
+        .order_by(MedicalFicheAddendumDB.created_at.asc())
+        .all()
+    )
+    return {
+        "status": "ADDENDUM_ADDED",
+        "adenda": _serialize_addendum(adenda),
+        "adendas": [_serialize_addendum(a) for a in all_ads],
+    }
+
+
+@app.get("/api/v1/covet/audit-logs")
+def listar_bitacora_auditoria(
+    limit: int = Query(default=50, ge=1, le=200),
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    """Devuelve el registro inmutable de acciones críticas de la clínica (cuentas compartidas y compliance)."""
+    clinica_slug = session["slug"]
+    rows = (
+        db.query(ClinicalAuditLogDB)
+        .filter(ClinicalAuditLogDB.clinica_slug == clinica_slug)
+        .order_by(ClinicalAuditLogDB.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "status": "OK",
+        "clinica_slug": clinica_slug,
+        "logs": [
+            {
+                "id": r.id,
+                "actor": r.actor,
+                "accion": r.accion,
+                "entidad": r.entidad,
+                "entidad_id": r.entidad_id,
+                "detalle": r.detalle,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ],
     }
 
 # -------------------------------------------------------------
@@ -2657,8 +3190,13 @@ def confirmar_y_enviar_ficha(
 #    y Resumidor de Historial Médico Extenso
 # -------------------------------------------------------------
 @app.post("/api/tutores", response_model=TutorOut)
-def crear_tutor(tutor: TutorCreate, db: Session = Depends(get_db)):
-    existing = db.query(TutorDB).filter(TutorDB.telefono == tutor.telefono.strip()).first()
+def crear_tutor(
+    tutor: TutorCreate,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    clinica_slug = session["slug"]
+    existing = _query_tutor_by_phone(db, tutor.telefono.strip(), clinica_slug)
     if existing:
         if tutor.nombre and tutor.nombre.strip():
             existing.nombre = tutor.nombre.strip()
@@ -2667,42 +3205,79 @@ def crear_tutor(tutor: TutorCreate, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(existing)
         return existing
-    db_tutor = TutorDB(**tutor.dict())
+    db_tutor = TutorDB(**tutor.dict(), clinica_slug=clinica_slug)
     db.add(db_tutor)
     db.commit()
     db.refresh(db_tutor)
     return db_tutor
 
 @app.get("/api/tutores", response_model=List[TutorOut])
-def listar_tutores(db: Session = Depends(get_db)):
-    return db.query(TutorDB).order_by(TutorDB.id.desc()).all()
+def listar_tutores(
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    return (
+        db.query(TutorDB)
+        .filter(TutorDB.clinica_slug == session["slug"])
+        .order_by(TutorDB.id.desc())
+        .all()
+    )
 
 @app.post("/api/pacientes", response_model=PacienteOut)
-def crear_paciente(paciente: PacienteCreate, db: Session = Depends(get_db)):
-    tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first()
+def crear_paciente(
+    paciente: PacienteCreate,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    clinica_slug = session["slug"]
+    tutor = db.query(TutorDB).filter(
+        TutorDB.id == paciente.tutor_id,
+        TutorDB.clinica_slug == clinica_slug,
+    ).first()
     if not tutor:
-        raise HTTPException(status_code=404, detail="Tutor no encontrado")
-    db_paciente = PacienteDB(**paciente.dict())
+        raise HTTPException(status_code=404, detail="Tutor no encontrado en esta clínica")
+    db_paciente = PacienteDB(**paciente.dict(), clinica_slug=clinica_slug)
     db.add(db_paciente)
     db.commit()
     db.refresh(db_paciente)
     return db_paciente
 
 @app.get("/api/pacientes", response_model=List[PacienteOut])
-def listar_pacientes(db: Session = Depends(get_db)):
-    return db.query(PacienteDB).order_by(PacienteDB.id.desc()).all()
+def listar_pacientes(
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    return (
+        db.query(PacienteDB)
+        .filter(PacienteDB.clinica_slug == session["slug"])
+        .order_by(PacienteDB.id.desc())
+        .all()
+    )
 
 @app.post("/api/citas", response_model=CitaOut)
-def crear_cita(cita: CitaCreate, db: Session = Depends(get_db)):
-    paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first()
+def crear_cita(
+    cita: CitaCreate,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    clinica_slug = session["slug"]
+    paciente = db.query(PacienteDB).filter(
+        PacienteDB.id == cita.paciente_id,
+        PacienteDB.clinica_slug == clinica_slug,
+    ).first()
     if not paciente:
-        raise HTTPException(status_code=404, detail="Paciente no encontrado")
+        raise HTTPException(status_code=404, detail="Paciente no encontrado en esta clínica")
     tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first()
-    db_cita = CitaDB(**cita.dict())
+    db_cita = CitaDB(
+        **cita.dict(),
+        clinica_slug=clinica_slug,
+        profesional_responsable=session.get("prof"),
+    )
     db.add(db_cita)
     db.commit()
     db.refresh(db_cita)
     broadcast_clinical_event("APPOINTMENT_CREATED", {
+        "clinica_slug": clinica_slug,
         "cita_id": db_cita.id,
         "paciente_id": paciente.id,
         "paciente_nombre": paciente.nombre,
@@ -2716,26 +3291,54 @@ def crear_cita(cita: CitaCreate, db: Session = Depends(get_db)):
     return db_cita
 
 @app.get("/api/citas", response_model=List[CitaOut])
-def listar_citas(db: Session = Depends(get_db)):
-    return db.query(CitaDB).order_by(CitaDB.id.desc()).all()
+def listar_citas(
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    return (
+        db.query(CitaDB)
+        .filter(CitaDB.clinica_slug == session["slug"])
+        .order_by(CitaDB.id.desc())
+        .all()
+    )
 
 
 @app.get("/api/v1/covet/citas/{cita_id}/comprobante")
-def ver_comprobante_cita(cita_id: int, db: Session = Depends(get_db)):
-    """Descarga y sirve el comprobante de transferencia adjuntado en WhatsApp para una cita."""
+def ver_comprobante_cita(
+    cita_id: int,
+    vet: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
+    exp: Optional[int] = Query(default=None),
+    token: Optional[str] = Query(default=None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_admin_key: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db)
+):
+    """Descarga y sirve el comprobante de transferencia adjuntado en WhatsApp (requiere sesión clínica o firma temporal)."""
     cita = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
     if not cita:
         raise HTTPException(status_code=404, detail="Cita no encontrada.")
+    cita_slug = (cita.clinica_slug or "dra-daniela-alcazar").strip().lower()
+
+    authorized = _is_valid_admin_key(x_admin_key) or _verify_resource_sig("comprobante", str(cita_id), cita_slug, sig, exp)
+    if not authorized:
+        raw_token = (credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None) or token
+        sess = decode_vet_session_token(raw_token)
+        if sess and sess.get("slug") == cita_slug:
+            authorized = True
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Autenticación requerida para ver el comprobante.")
+
     triaje = cita.sintomas_triaje if isinstance(cita.sintomas_triaje, dict) else {}
     media_id = str(triaje.get("comprobante_media_id") or "").strip()
     if not media_id:
         raise HTTPException(status_code=404, detail="Esta cita aún no tiene comprobante adjunto.")
-    _, token = _get_active_whatsapp_credentials()
-    if not token:
+    _, wa_token = _get_active_whatsapp_credentials()
+    if not wa_token:
         raise HTTPException(status_code=503, detail="Token de WhatsApp no configurado para descargar media.")
     meta_info_url = f"https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{media_id}"
     with httpx.Client(timeout=15.0) as client:
-        info_resp = client.get(meta_info_url, headers={"Authorization": f"Bearer {token}"})
+        info_resp = client.get(meta_info_url, headers={"Authorization": f"Bearer {wa_token}"})
         if info_resp.status_code != 200:
             raise HTTPException(status_code=502, detail="No se pudo obtener URL del comprobante desde Meta.")
         info_json = info_resp.json() or {}
@@ -2743,7 +3346,7 @@ def ver_comprobante_cita(cita_id: int, db: Session = Depends(get_db)):
         mime_type = str(info_json.get("mime_type") or triaje.get("comprobante_mime") or "image/jpeg")
         if not dl_url:
             raise HTTPException(status_code=404, detail="URL de comprobante no disponible.")
-        file_resp = client.get(dl_url, headers={"Authorization": f"Bearer {token}"})
+        file_resp = client.get(dl_url, headers={"Authorization": f"Bearer {wa_token}"})
         if file_resp.status_code != 200:
             raise HTTPException(status_code=502, detail="Error descargando comprobante desde Meta.")
         return Response(content=file_resp.content, media_type=mime_type, headers={"Cache-Control": "private, max-age=300"})
@@ -2761,19 +3364,23 @@ class CollabAdmisionRequest(BaseModel):
     motivo: str = Field(..., min_length=3, example="Control dermatológico y otitis")
     nivel_urgencia: Optional[str] = Field(default="MEDIUM", example="MEDIUM")
     modalidad: Optional[str] = Field(default="CLINICA_PRESENCIAL", example="CLINICA_PRESENCIAL")
+    profesional_responsable: Optional[str] = Field(default="", max_length=120)
 
 
 @app.post("/api/v1/covet/colaborativo/admision")
-def registrar_admision_colaborativa(req: CollabAdmisionRequest, db: Session = Depends(get_db)):
+def registrar_admision_colaborativa(
+    req: CollabAdmisionRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
-    Flujo Colaborativo Técnico ➔ Veterinario:
-    Permite que el técnico/recepción cargue en 1 paso los datos iniciales del tutor, mascota,
-    peso, constantes fisiológicas previas y motivo, sincronizándolos en vivo con la pantalla del veterinario.
+    Flujo Colaborativo Técnico ➔ Veterinario dentro del tenant autenticado.
     """
+    clinica_slug = session["slug"]
     clean_phone = req.tutor_telefono.strip()
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
     if not tutor:
-        tutor = TutorDB(nombre=req.tutor_nombre.strip(), telefono=clean_phone)
+        tutor = TutorDB(clinica_slug=clinica_slug, nombre=req.tutor_nombre.strip(), telefono=clean_phone)
         db.add(tutor)
         db.commit()
         db.refresh(tutor)
@@ -2782,11 +3389,13 @@ def registrar_admision_colaborativa(req: CollabAdmisionRequest, db: Session = De
         db.commit()
 
     paciente = db.query(PacienteDB).filter(
+        PacienteDB.clinica_slug == clinica_slug,
         PacienteDB.tutor_id == tutor.id,
         PacienteDB.nombre.ilike(req.paciente_nombre.strip())
     ).first()
     if not paciente:
         paciente = PacienteDB(
+            clinica_slug=clinica_slug,
             tutor_id=tutor.id,
             nombre=req.paciente_nombre.strip(),
             especie=req.especie or "Canino",
@@ -2808,8 +3417,11 @@ def registrar_admision_colaborativa(req: CollabAdmisionRequest, db: Session = De
     if req.constantes_previas and req.constantes_previas.strip():
         motivo_full = f"{motivo_full} | Triaje Técnico: {req.constantes_previas.strip()}"
 
+    prof_resp = (req.profesional_responsable or session.get("prof") or "").strip()[:120] or None
     cita = CitaDB(
         paciente_id=paciente.id,
+        clinica_slug=clinica_slug,
+        profesional_responsable=prof_resp,
         fecha_hora=now,
         motivo=motivo_full,
         confirmada=True,
@@ -2833,6 +3445,7 @@ def registrar_admision_colaborativa(req: CollabAdmisionRequest, db: Session = De
     db.refresh(cita)
 
     event_payload = {
+        "clinica_slug": clinica_slug,
         "cita_id": cita.id,
         "tutor_id": tutor.id,
         "tutor_nombre": tutor.nombre,
@@ -2857,23 +3470,37 @@ def registrar_admision_colaborativa(req: CollabAdmisionRequest, db: Session = De
 
 
 @app.get("/api/v1/covet/citas/contexto")
-def listar_citas_con_contexto(db: Session = Depends(get_db)):
-    """Devuelve las citas enriquecidas con datos completos de Tutor, Paciente y constantes cargadas por el Técnico."""
-    citas = db.query(CitaDB).order_by(CitaDB.id.desc()).limit(40).all()
-    pacientes = {p.id: p for p in db.query(PacienteDB).all()}
-    tutores = {t.id: t for t in db.query(TutorDB).all()}
+def listar_citas_con_contexto(
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
+    """Devuelve las citas del tenant autenticado enriquecidas con Tutor, Paciente y comprobante firmado."""
+    clinica_slug = session["slug"]
+    citas = (
+        db.query(CitaDB)
+        .filter(CitaDB.clinica_slug == clinica_slug)
+        .order_by(CitaDB.id.desc())
+        .limit(40)
+        .all()
+    )
+    pacientes = {p.id: p for p in db.query(PacienteDB).filter(PacienteDB.clinica_slug == clinica_slug).all()}
+    tutores = {t.id: t for t in db.query(TutorDB).filter(TutorDB.clinica_slug == clinica_slug).all()}
     result = []
     for c in citas:
         pac = pacientes.get(c.paciente_id)
         tut = tutores.get(pac.tutor_id) if pac else None
         sint = c.sintomas_triaje if isinstance(c.sintomas_triaje, dict) else {}
+        has_receipt = bool(sint.get("comprobante_media_id") or sint.get("comprobante_recibido_at"))
         result.append({
             "cita_id": c.id,
+            "clinica_slug": c.clinica_slug or clinica_slug,
+            "profesional_responsable": c.profesional_responsable or "",
             "fecha_hora": c.fecha_hora.isoformat() if c.fecha_hora else None,
             "motivo": c.motivo,
             "nivel_urgencia": c.nivel_urgencia or c.triaje_urgencia or "MEDIUM",
             "modalidad": c.modalidad or c.tipo_atencion or "DOMICILIO",
             "estado_cita": c.estado_cita or c.estado_reserva or "CONFIRMED",
+            "comprobante_url": _build_signed_comprobante_url(c.id, clinica_slug) if has_receipt else None,
             "paciente_id": pac.id if pac else c.paciente_id,
             "paciente_nombre": pac.nombre if pac else f"Paciente #{c.paciente_id}",
             "especie": pac.especie if pac else "Canino",
@@ -2891,20 +3518,35 @@ def listar_citas_con_contexto(db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/covet/events/recent")
-def obtener_eventos_recientes(since_seq: int = 0):
-    """Endpoint ligero de sincronización delta para pantallas colaborativas."""
+def obtener_eventos_recientes(
+    since_seq: int = 0,
+    session: Dict[str, Any] = Depends(require_vet_session),
+):
+    """Endpoint ligero de sincronización delta aislado por clinica_slug."""
+    clinica_slug = session["slug"]
     current_seq, events = get_events_since(since_seq)
-    return {"current_seq": current_seq, "events": events}
+    scoped = [
+        e for e in events
+        if (e.get("data") or {}).get("clinica_slug", clinica_slug) == clinica_slug
+    ]
+    return {"current_seq": current_seq, "events": scoped}
 
 
 @app.get("/api/v1/covet/events/stream")
-async def stream_clinical_events(request: Request, since_seq: int = 0):
-    """Stream Server-Sent Events (SSE) en tiempo real para sincronizar Técnico ➔ Veterinario sin recargar."""
+async def stream_clinical_events(
+    request: Request,
+    since_seq: int = 0,
+    session: Dict[str, Any] = Depends(require_vet_session),
+):
+    """Stream Server-Sent Events (SSE) aislado por clínica autenticada."""
+    clinica_slug = session["slug"]
+
     async def event_generator():
         last_seq, initial_events = get_events_since(since_seq)
         yield f"data: {json.dumps({'event_type': 'CONNECTED', 'seq': last_seq})}\n\n"
         for evt in initial_events:
-            yield f"data: {json.dumps(evt)}\n\n"
+            if (evt.get("data") or {}).get("clinica_slug", clinica_slug) == clinica_slug:
+                yield f"data: {json.dumps(evt)}\n\n"
 
         ticks = 0
         while True:
@@ -2916,7 +3558,8 @@ async def stream_clinical_events(request: Request, since_seq: int = 0):
             if new_events:
                 last_seq = curr_seq
                 for evt in new_events:
-                    yield f"data: {json.dumps(evt)}\n\n"
+                    if (evt.get("data") or {}).get("clinica_slug", clinica_slug) == clinica_slug:
+                        yield f"data: {json.dumps(evt)}\n\n"
             elif ticks % 15 == 0:
                 yield ": keepalive\n\n"
 
@@ -2938,18 +3581,29 @@ class HistorialResumenRequest(BaseModel):
 
 
 @app.post("/api/v1/covet/historial/resumir")
-def resumir_historial_medico_extenso(req: HistorialResumenRequest, db: Session = Depends(get_db)):
+def resumir_historial_medico_extenso(
+    req: HistorialResumenRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
-    Genera una Epicrisis / Resumen Longitudinal de historiales médicos extensos de una mascota,
-    combinando múltiples fichas clínicas previas en una síntesis ejecutiva para el veterinario
-    y una versión explicativa para el tutor.
+    Genera una Epicrisis / Resumen Longitudinal aislado estrictamente al clinica_slug de la sesión.
     """
-    all_fiches = db.query(MedicalFicheDB).order_by(MedicalFicheDB.fecha_creacion.asc()).all()
+    clinica_slug = session["slug"]
+    all_fiches = (
+        db.query(MedicalFicheDB)
+        .filter(MedicalFicheDB.clinica_slug == clinica_slug)
+        .order_by(MedicalFicheDB.fecha_creacion.asc())
+        .all()
+    )
     matched_fiches: List[MedicalFicheDB] = []
 
     target_name = (req.paciente_nombre or "").strip().lower()
     if req.paciente_id and not target_name:
-        pac_db = db.query(PacienteDB).filter(PacienteDB.id == req.paciente_id).first()
+        pac_db = db.query(PacienteDB).filter(
+            PacienteDB.id == req.paciente_id,
+            PacienteDB.clinica_slug == clinica_slug,
+        ).first()
         if pac_db:
             target_name = pac_db.nombre.strip().lower()
 
@@ -3595,8 +4249,10 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             detail="Debes aceptar el tratamiento de datos para la atención clínica (Ley 21.719) para reservar."
         )
 
-    # Acción Agéntica 1: Cruce de Historial por WhatsApp
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    target_slug = (req.clinica_slug or "dra-daniela-alcazar").strip().lower()
+
+    # Acción Agéntica 1: Cruce de Historial por WhatsApp aislado a clinica_slug
+    tutor = _query_tutor_by_phone(db, clean_phone, target_slug)
     paciente_reconocido = False
     historial_clinico_previo = "Paciente nuevo. Sin atenciones previas registradas."
 
@@ -3619,12 +4275,14 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         db.commit()
 
         paciente = db.query(PacienteDB).filter(
+            PacienteDB.clinica_slug == target_slug,
             PacienteDB.tutor_id == tutor.id,
             PacienteDB.nombre.ilike(clean_pet_name)
         ).first()
 
         if not paciente:
             paciente = PacienteDB(
+                clinica_slug=target_slug,
                 tutor_id=tutor.id,
                 nombre=clean_pet_name,
                 especie=req.especie,
@@ -3636,6 +4294,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             db.refresh(paciente)
 
         fiches = db.query(MedicalFicheDB).filter(
+            MedicalFicheDB.clinica_slug == target_slug,
             MedicalFicheDB.paciente_id == paciente.id
         ).order_by(MedicalFicheDB.fecha_creacion.desc()).limit(2).all()
 
@@ -3654,6 +4313,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             historial_clinico_previo = f"Tutor recurrente ({tutor.nombre}). Mascota: {paciente.nombre} ({paciente.especie})."
     else:
         tutor = TutorDB(
+            clinica_slug=target_slug,
             nombre=clean_tutor_name,
             telefono=clean_phone,
             consentimiento_ley21719=True,
@@ -3669,6 +4329,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         db.refresh(tutor)
 
         paciente = PacienteDB(
+            clinica_slug=target_slug,
             tutor_id=tutor.id,
             nombre=clean_pet_name,
             especie=req.especie,
@@ -3969,27 +4630,32 @@ def confirmar_pago_cita_legacy(
 # =============================================================
 
 @app.get("/api/v1/covet/privacy/export/{telefono}")
-def exportar_datos_personales(telefono: str, db: Session = Depends(get_db)):
+def exportar_datos_personales(
+    telefono: str,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
-    Derecho de Portabilidad (Ley 21.719 Art. 5):
-    Permite al titular o tutor descargar en formato estructurado, interoperable
-    y legible por máquina (JSON) todos sus datos de contacto, consentimientos,
-    mascotas registradas y fichas clínicas estructuradas.
+    Derecho de Portabilidad (Ley 21.719 Art. 5) — protegido por sesión clínica o SuperAdmin y aislado por clinica_slug.
     """
+    clinica_slug = session["slug"]
     clean_phone = telefono.strip()
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
     if not tutor:
         raise HTTPException(
             status_code=404,
             detail=f"No se encontraron registros de datos personales para el número consultado ({mask_phone(clean_phone)})."
         )
 
-    pacientes = db.query(PacienteDB).filter(PacienteDB.tutor_id == tutor.id).all()
+    pacientes = db.query(PacienteDB).filter(
+        PacienteDB.tutor_id == tutor.id,
+        PacienteDB.clinica_slug == clinica_slug,
+    ).all()
     pacientes_data = []
 
     for p in pacientes:
-        citas = db.query(CitaDB).filter(CitaDB.paciente_id == p.id).all()
-        fiches = db.query(MedicalFicheDB).filter(MedicalFicheDB.paciente_id == p.id).all()
+        citas = db.query(CitaDB).filter(CitaDB.paciente_id == p.id, CitaDB.clinica_slug == clinica_slug).all()
+        fiches = db.query(MedicalFicheDB).filter(MedicalFicheDB.paciente_id == p.id, MedicalFicheDB.clinica_slug == clinica_slug).all()
 
         pacientes_data.append({
             "id": p.id,
@@ -4020,11 +4686,22 @@ def exportar_datos_personales(telefono: str, db: Session = Depends(get_db)):
             ]
         })
 
-    logger.info(f"[Privacidad Ley 21.719] Exportación de datos solicitada para tutor {mask_phone(clean_phone)}")
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clinica_slug,
+        actor=session.get("prof") or session.get("email") or "Operador",
+        accion="PRIVACY_EXPORT",
+        entidad="tutores",
+        entidad_id=str(tutor.id),
+        detalle=f"Exportación ARSOP+ para {mask_phone(clean_phone)}",
+    )
+    db.commit()
+    logger.info(f"[Privacidad Ley 21.719] Exportación de datos solicitada para tutor {mask_phone(clean_phone)} en {clinica_slug}")
 
     return {
         "estatus_legal": "CUMPLIMIENTO_LEY_21719_PORTABILIDAD",
         "normativa_aplicable": "Ley N° 21.719 sobre Protección de Datos Personales (Chile)",
+        "clinica_slug": clinica_slug,
         "fecha_emision": datetime.datetime.utcnow().isoformat(),
         "titular": {
             "id": tutor.id,
@@ -4044,14 +4721,17 @@ def exportar_datos_personales(telefono: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/covet/privacy/opt-out")
-def ejercer_derecho_supresion_oposicion(req: PrivacyOptOutRequest, db: Session = Depends(get_db)):
+def ejercer_derecho_supresion_oposicion(
+    req: PrivacyOptOutRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db)
+):
     """
-    Derecho de Supresión / Oposición (Ley 21.719 Art. 6 y 7):
-    - 'opt_out': Revoca consentimiento para mensajes y recordatorios comerciales/WhatsApp (activo_whatsapp=False).
-    - 'supresion': Disocia y anonimiza los datos personales de contacto conservando únicamente las estadísticas clínicas disociadas para fines de salud animal.
+    Derecho de Supresión / Oposición (Ley 21.719 Art. 6 y 7) — protegido por sesión clínica/admin y aislado por clinica_slug.
     """
+    clinica_slug = session["slug"]
     clean_phone = req.telefono.strip()
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
     if not tutor:
         raise HTTPException(
             status_code=404,
@@ -4062,17 +4742,14 @@ def ejercer_derecho_supresion_oposicion(req: PrivacyOptOutRequest, db: Session =
     ahora = datetime.datetime.utcnow()
 
     if solicitud == "supresion":
-        # Ejecución atómica en PostgreSQL: HMAC + registro inmutable en auditoria_arco + anonimización.
-        # Si falla, NO se emite comprobante: un ticket sin registro de auditoría no tiene valor legal.
         secret_pepper = get_privacy_pepper()
         try:
             tutor_id = tutor.id
             ticket = db.execute(
-                text("SELECT anonimizar_tutor(:tel, :pepper);"),
-                {"tel": clean_phone, "pepper": secret_pepper}
+                text("SELECT anonimizar_tutor_tenant(:tel, :pepper, :slug);"),
+                {"tel": clean_phone, "pepper": secret_pepper, "slug": clinica_slug}
             ).scalar()
 
-            # Doble capa de seguridad: limpieza exhaustiva en cascada sobre modelos ORM
             if tutor_id:
                 fiches = db.query(MedicalFicheDB).filter(MedicalFicheDB.tutor_id == tutor_id).all()
                 for f in fiches:
@@ -4092,6 +4769,15 @@ def ejercer_derecho_supresion_oposicion(req: PrivacyOptOutRequest, db: Session =
                             c.sintomas_triaje.pop("telefono", None)
                             c.sintomas_triaje.pop("direccion", None)
 
+            record_clinical_audit(
+                db=db,
+                clinica_slug=clinica_slug,
+                actor=session.get("prof") or session.get("email") or "Operador",
+                accion="PRIVACY_SUPRESION",
+                entidad="tutores",
+                entidad_id=str(tutor_id),
+                detalle=f"Ticket {ticket} para {mask_phone(clean_phone)}",
+            )
             db.commit()
         except Exception as err:
             db.rollback()
@@ -4109,8 +4795,16 @@ def ejercer_derecho_supresion_oposicion(req: PrivacyOptOutRequest, db: Session =
             "fecha": ahora.isoformat()
         }
     else:
-        # Baja de notificaciones y WhatsApp (Oposición a tratamiento para comunicaciones)
         tutor.activo_whatsapp = False
+        record_clinical_audit(
+            db=db,
+            clinica_slug=clinica_slug,
+            actor=session.get("prof") or session.get("email") or "Operador",
+            accion="PRIVACY_OPT_OUT",
+            entidad="tutores",
+            entidad_id=str(tutor.id),
+            detalle=f"Opt-out WhatsApp para {mask_phone(clean_phone)}",
+        )
         db.commit()
 
         logger.info(f"[Privacidad Ley 21.719] Oposición a WhatsApp registrada para {mask_phone(clean_phone)}")
@@ -4174,7 +4868,7 @@ def _serialize_model_instance(inst) -> Dict[str, Any]:
     return res
 
 
-@app.get("/api/v1/covet/admin/backup-status")
+@app.get("/api/v1/covet/admin/backup-status", dependencies=[Depends(require_admin)])
 def obtener_estado_backup_vault():
     """
     Retorna el estado de auditoría y verificación de integridad de la bóveda de respaldos cifrados
@@ -4183,7 +4877,7 @@ def obtener_estado_backup_vault():
     return read_backup_status_dict()
 
 
-@app.post("/api/v1/covet/admin/backup-now")
+@app.post("/api/v1/covet/admin/backup-now", dependencies=[Depends(require_admin)])
 def ejecutar_backup_en_caliente_cifrado(db: Session = Depends(get_db)):
     """
     Dispara la generación en caliente de un respaldo completo de la base de datos CoVet:
@@ -4350,7 +5044,13 @@ def ejecutar_backup_en_caliente_cifrado(db: Session = Depends(get_db)):
 # 12. ENDPOINT EJECUTIVO SUPERADMIN — SASHA
 # =============================================================
 
-@app.get("/api/v1/covet/admin/metrics")
+@app.post("/api/v1/covet/admin/verify", dependencies=[Depends(require_admin)])
+def verificar_credencial_superadmin():
+    """Valida la X-Admin-Key sin exponer secretos en frontend."""
+    return {"status": "ADMIN_AUTHENTICATED", "verified_at": datetime.datetime.utcnow().isoformat()}
+
+
+@app.get("/api/v1/covet/admin/metrics", dependencies=[Depends(require_admin)])
 def obtener_metricas_superadmin(db: Session = Depends(get_db)):
     """
     Panel Ejecutivo de Métricas para Sasha (SuperAdmin):
@@ -4505,6 +5205,8 @@ class BrandingUpsert(BaseModel):
     whatsapp_contacto: Optional[str] = Field(None, max_length=20)
     mensaje_bienvenida: Optional[str] = Field(None, max_length=200)
     plan: str = Field("PRO_WHITE_LABEL", max_length=30)
+    vet_email: Optional[str] = Field(None, max_length=120, description="Correo de acceso al Portal Veterinario de esta clínica")
+    vet_password: Optional[str] = Field(None, min_length=6, max_length=120, description="Contraseña inicial/nueva (se almacena con PBKDF2-SHA256)")
     activo: bool = True
     dpa_aceptado: bool = Field(False, description="El veterinario firmó el Contrato de Encargo de Tratamiento (DPA)")
 
@@ -4546,10 +5248,11 @@ def obtener_branding(slug: str, db: Session = Depends(get_db)):
 
 @app.get("/api/v1/covet/admin/branding", dependencies=[Depends(require_admin)])
 def listar_branding(db: Session = Depends(get_db)):
-    """SuperAdmin: lista todas las marcas blancas con su estado de plan y DPA."""
+    """SuperAdmin: lista todas las marcas blancas con su estado de plan, DPA y acceso clínico."""
     marcas = db.query(ClinicaMarcaDB).order_by(ClinicaMarcaDB.created_at.desc()).all()
     return [
         {**_branding_public(m), "plan": m.plan, "activo": m.activo,
+         "vet_email": m.vet_email, "has_password": bool(m.password_hash),
          "fecha_dpa": m.fecha_dpa.isoformat() if m.fecha_dpa else None, "version_dpa": m.version_dpa}
         for m in marcas
     ]
@@ -4576,6 +5279,8 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
     dpa_aceptado = datos.pop("dpa_aceptado")
     clinic_pin_raw = datos.pop("clinic_location", None)
     emergency_pin_raw = datos.pop("emergency_location", None)
+    vet_email_raw = datos.pop("vet_email", None)
+    vet_password_raw = datos.pop("vet_password", None)
     if datos.get("flow_banner_base64") is not None:
         datos["flow_banner_base64"] = _clean_flow_base64(datos["flow_banner_base64"]) or None
     if datos.get("firma_base64") is not None:
@@ -4584,6 +5289,11 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
         if campo in ("flow_banner_base64", "flow_banner_url", "firma_base64", "registro_profesional") and valor is None:
             continue
         setattr(marca, campo, valor)
+
+    if vet_email_raw is not None:
+        marca.vet_email = vet_email_raw.strip().lower() or None
+    if vet_password_raw:
+        marca.password_hash = hash_vet_password(vet_password_raw)
 
     if clinic_pin_raw is not None:
         marca.clinic_location_json = _normalize_location_pin(clinic_pin_raw)
@@ -4636,12 +5346,18 @@ class VetSignDPARequest(BaseModel):
 
 
 @app.post("/api/v1/covet/vet/sign-dpa")
-def firmar_dpa_veterinario(req: VetSignDPARequest, request: Request, db: Session = Depends(get_db)):
+def firmar_dpa_veterinario(
+    req: VetSignDPARequest,
+    request: Request,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """
     Suscripción vinculante del Contrato de Encargo de Tratamiento de Datos (DPA)
     conforme al Art. 21 de la Ley 21.719. El veterinario es Responsable y CoVet Encargado.
     Sella firma digital HMAC-SHA256, IP y fecha cierta.
     """
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (req.clinica_slug or session["slug"]).strip().lower()
     ahora = datetime.datetime.utcnow()
     folio = f"DPA-2026-{uuid.uuid4().hex[:8].upper()}"
     pepper = get_privacy_pepper()
@@ -4655,7 +5371,7 @@ def firmar_dpa_veterinario(req: VetSignDPARequest, request: Request, db: Session
         rut_profesional=req.rut_profesional.strip(),
         registro_colmevet_sag=req.registro_colmevet_sag.strip(),
         email_contacto=req.email_contacto.strip() if req.email_contacto else None,
-        clinica_slug=req.clinica_slug.strip().lower() if req.clinica_slug else None,
+        clinica_slug=target_slug,
         version_dpa=DPA_VERSION,
         fecha_firma=ahora,
         firma_hmac=firma_hmac,
@@ -4663,16 +5379,23 @@ def firmar_dpa_veterinario(req: VetSignDPARequest, request: Request, db: Session
     )
     db.add(contrato)
 
-    # Si hay marca blanca vinculada, sincronizar flags
-    if req.clinica_slug:
-        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == req.clinica_slug.strip().lower()).first()
-        if marca:
-            marca.dpa_aceptado = True
-            marca.fecha_dpa = ahora
-            marca.version_dpa = DPA_VERSION
-            if req.rut_profesional and not marca.rut_responsable:
-                marca.rut_responsable = req.rut_profesional.strip()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
+    if marca:
+        marca.dpa_aceptado = True
+        marca.fecha_dpa = ahora
+        marca.version_dpa = DPA_VERSION
+        if req.rut_profesional and not marca.rut_responsable:
+            marca.rut_responsable = req.rut_profesional.strip()
 
+    record_clinical_audit(
+        db=db,
+        clinica_slug=target_slug,
+        actor=req.nombre_profesional.strip(),
+        accion="DPA_FIRMADO",
+        entidad="vet_dpa_contratos",
+        entidad_id=folio,
+        detalle=f"RUT {req.rut_profesional.strip()}",
+    )
     db.commit()
     db.refresh(contrato)
 
@@ -4693,29 +5416,28 @@ def firmar_dpa_veterinario(req: VetSignDPARequest, request: Request, db: Session
 def obtener_estado_dpa_veterinario(
     rut: Optional[str] = None,
     slug: Optional[str] = None,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db)
 ):
-    """Consulta si el profesional o clínica cuenta con DPA suscrito vigente."""
-    query = db.query(VetDPAContratoDB)
+    """Consulta si el profesional o clínica autenticada cuenta con DPA suscrito vigente."""
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (slug or session["slug"]).strip().lower()
+    query = db.query(VetDPAContratoDB).filter(VetDPAContratoDB.clinica_slug == target_slug)
     if rut:
         query = query.filter(VetDPAContratoDB.rut_profesional == rut.strip())
-    elif slug:
-        query = query.filter(VetDPAContratoDB.clinica_slug == slug.strip().lower())
 
     contrato = query.order_by(VetDPAContratoDB.fecha_firma.desc()).first()
     if not contrato:
-        if slug:
-            marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug.strip().lower()).first()
-            if marca and marca.dpa_aceptado:
-                return {
-                    "firmado": True,
-                    "folio_dpa": f"DPA-MARCA-{marca.slug.upper()}",
-                    "nombre_profesional": marca.nombre_fantasia,
-                    "fecha_firma": marca.fecha_dpa.isoformat() if marca.fecha_dpa else None,
-                    "version_dpa": marca.version_dpa or DPA_VERSION,
-                    "rut_responsable": marca.rut_responsable,
-                    "certificate_url": f"/api/v1/covet/vet/dpa-certificate?slug={slug}"
-                }
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
+        if marca and marca.dpa_aceptado:
+            return {
+                "firmado": True,
+                "folio_dpa": f"DPA-MARCA-{marca.slug.upper()}",
+                "nombre_profesional": marca.nombre_fantasia,
+                "fecha_firma": marca.fecha_dpa.isoformat() if marca.fecha_dpa else None,
+                "version_dpa": marca.version_dpa or DPA_VERSION,
+                "rut_responsable": marca.rut_responsable,
+                "certificate_url": f"/api/v1/covet/vet/dpa-certificate?slug={target_slug}"
+            }
         return {"firmado": False}
 
     return {
@@ -4969,58 +5691,78 @@ def generar_receta_medica_pdf(
     task_id: uuid.UUID,
     auto_print: int = 0,
     vet: Optional[str] = None,
+    sig: Optional[str] = Query(default=None),
+    exp: Optional[int] = Query(default=None),
+    token: Optional[str] = Query(default=None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_admin_key: Optional[str] = Header(default=None),
     db: Session = Depends(get_db)
 ):
     """
     Genera la Receta Médica Veterinaria Oficial e Imprimible (con estándar SAG / Colmevet y Ley 21.719),
-    incluyendo el Logo de la Clínica, Color Corporativo White-Label y el Resumen Amigable para el Tutor.
-    Vista lista para imprimir o guardar como PDF en cualquier navegador o teléfono móvil.
+    protegida por sesión clínica o firma temporal HMAC, incluyendo Profesional de turno y Adendas inmutables.
     """
     fiche = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == task_id).first()
     if not fiche:
         raise HTTPException(status_code=404, detail="Ficha clínica no encontrada.")
 
+    marca, fiche_slug = _resolve_marca_for_fiche(db, fiche, vet=vet)
+    authorized = _is_valid_admin_key(x_admin_key) or _verify_resource_sig("receta_html", str(fiche.id), fiche_slug, sig, exp)
+    if not authorized:
+        raw_token = (credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None) or token
+        sess = decode_vet_session_token(raw_token)
+        if sess and sess.get("slug") == (fiche.clinica_slug or fiche_slug).strip().lower():
+            authorized = True
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Enlace clínico no autorizado o expirado.")
+
     json_data = fiche.json_estructurado or {}
 
-    tutor_nombre = json_data.get("tutor_nombre") or (fiche.tutor.nombre if fiche.tutor else "Por definir")
-    tutor_telefono = json_data.get("tutor_telefono") or (fiche.tutor.telefono if fiche.tutor else "No informado")
-    paciente_nombre = json_data.get("paciente_nombre") or (fiche.paciente.nombre if fiche.paciente else "Paciente")
-    especie = json_data.get("especie") or (fiche.paciente.especie if fiche.paciente else "Canino")
-    raza = json_data.get("raza") or (fiche.paciente.raza if fiche.paciente else "Mestizo")
-    peso = json_data.get("peso_kg") or (fiche.paciente.peso_kg if fiche.paciente else "No informado")
-    edad = json_data.get("edad_aproximada") or "No informada"
-    anamnesis = json_data.get("anamnesis") or "Sin anamnesis registrada."
-    diagnostico = json_data.get("diagnostico_presuntivo") or "Evaluación clínica general."
-    plan_terapeutico = json_data.get("plan_terapeutico") or "Indicaciones generales según evolución."
-    proximos_pasos = json_data.get("proximos_pasos") or "Control a necesidad según evolución clínica."
-    resumen_amigable = json_data.get("resumen_amigable_tutor") or (
+    tutor_nombre = html.escape(str(json_data.get("tutor_nombre") or (fiche.tutor.nombre if fiche.tutor else "Por definir")))
+    tutor_telefono = html.escape(str(json_data.get("tutor_telefono") or (fiche.tutor.telefono if fiche.tutor else "No informado")))
+    paciente_nombre = html.escape(str(json_data.get("paciente_nombre") or (fiche.paciente.nombre if fiche.paciente else "Paciente")))
+    especie = html.escape(str(json_data.get("especie") or (fiche.paciente.especie if fiche.paciente else "Canino")))
+    raza = html.escape(str(json_data.get("raza") or (fiche.paciente.raza if fiche.paciente else "Mestizo")))
+    peso = html.escape(str(json_data.get("peso_kg") or (fiche.paciente.peso_kg if fiche.paciente else "No informado")))
+    edad = html.escape(str(json_data.get("edad_aproximada") or "No informada"))
+    diagnostico = html.escape(str(json_data.get("diagnostico_presuntivo") or "Evaluación clínica general."))
+    plan_terapeutico = html.escape(str(json_data.get("plan_terapeutico") or "Indicaciones generales según evolución."))
+    proximos_pasos = html.escape(str(json_data.get("proximos_pasos") or "Control a necesidad según evolución clínica."))
+    resumen_amigable = html.escape(str(json_data.get("resumen_amigable_tutor") or (
         f"En la evaluación de hoy revisamos a {paciente_nombre} ({especie}). "
         f"Presenta un cuadro compatible con {diagnostico}. "
         f"Sigue el tratamiento indicado abajo ({plan_terapeutico}) y mantén observación en casa."
+    )))
+    prof_resp = html.escape(str(fiche.profesional_responsable or json_data.get("profesional_responsable") or "").strip())
+
+    adendas_rows = (
+        db.query(MedicalFicheAddendumDB)
+        .filter(MedicalFicheAddendumDB.fiche_id == fiche.id)
+        .order_by(MedicalFicheAddendumDB.created_at.asc())
+        .all()
     )
+    adendas_html = ""
+    if adendas_rows:
+        items_ad = "".join(
+            f"<li style='margin-bottom:6px;'><strong>[{ad.created_at.strftime('%d/%m/%Y %H:%M')}] {html.escape(ad.profesional_responsable)}:</strong> "
+            f"{html.escape(ad.nota)} <small style='color:#64748b;'>(Sello {ad.sello_hmac[:12].upper()})</small></li>"
+            for ad in adendas_rows
+        )
+        adendas_html = (
+            "<div class='indications-box' style='border-left:4px solid #f59e0b; background:#fffbeb;'>"
+            "<strong>📝 Adendas / Notas Aclaratorias Inmutables:</strong>"
+            f"<ul style='margin:6px 0 0 18px; padding:0;'>{items_ad}</ul></div>"
+        )
 
     fecha_dt = fiche.fecha_confirmacion or fiche.fecha_creacion or datetime.datetime.utcnow()
     fecha_emision = fecha_dt.strftime("%d/%m/%Y %H:%M")
     folio_receta = f"COVET-2026-{str(fiche.id)[:8].upper()}"
 
-    # Recuperar Marca Blanca (Logo, Color Primario, Nombre Comercial) si aplica
-    marca = None
-    target_slug = (vet or "").strip().lower()
-    if not target_slug and fiche.cita_id:
-        cita_ref = db.query(CitaDB).filter(CitaDB.id == fiche.cita_id).first()
-        if cita_ref and cita_ref.clinica_slug:
-            target_slug = cita_ref.clinica_slug.strip().lower()
-    if target_slug:
-        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug, ClinicaMarcaDB.activo.is_(True)).first()
-    if not marca:
-        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.activo.is_(True)).order_by(ClinicaMarcaDB.created_at.desc()).first()
-
-    # Recuperar datos del profesional veterinario
-    contrato = db.query(VetDPAContratoDB).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
-    vet_nombre = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or (contrato.nombre_profesional if contrato else "Dra. Carolina Rojas Morales")
-    vet_rut = (marca.rut_responsable if marca and marca.rut_responsable else None) or (contrato.rut_profesional if contrato else "16.789.123-4")
-    vet_colmevet = (marca.registro_profesional if marca and marca.registro_profesional else None) or (contrato.registro_colmevet_sag if contrato else "Colmevet N° 4521 · SAG 8912")
-    vet_email = (marca.email_privacidad if marca and marca.email_privacidad else None) or (contrato.email_contacto if contrato and contrato.email_contacto else "consultas@covet.cl")
+    contrato = db.query(VetDPAContratoDB).filter(VetDPAContratoDB.clinica_slug == fiche_slug).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
+    vet_nombre = html.escape(str((marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or (contrato.nombre_profesional if contrato else "Clínica Veterinaria CoVet")))
+    vet_rut = html.escape(str((marca.rut_responsable if marca and marca.rut_responsable else None) or (contrato.rut_profesional if contrato else "Por definir")))
+    vet_colmevet = html.escape(str((marca.registro_profesional if marca and marca.registro_profesional else None) or (contrato.registro_colmevet_sag if contrato else "Colmevet · Médico Veterinario")))
+    vet_email = html.escape(str((marca.email_privacidad if marca and marca.email_privacidad else None) or (contrato.email_contacto if contrato and contrato.email_contacto else "consultas@covet.cl")))
     brand_color = (marca.color_primario if marca and marca.color_primario else "#0d9488")
     logo_url = (marca.logo_url if marca and marca.logo_url else "")
     firma_b64 = _clean_flow_base64(marca.firma_base64) if (marca and marca.firma_base64) else ""
@@ -5031,7 +5773,7 @@ def generar_receta_medica_pdf(
     )
 
     if logo_url:
-        logo_html = f'<img src="{logo_url}" alt="Logo Clínica" class="clinic-logo-img" onerror="this.style.display=\'none\'">'
+        logo_html = f'<img src="{html.escape(logo_url)}" alt="Logo Clínica" class="clinic-logo-img" onerror="this.style.display=\'none\'">'
     else:
         logo_html = f"""<div class="clinic-logo-svg" aria-label="Logo Clínica Veterinaria">
           <svg width="46" height="46" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -5043,6 +5785,7 @@ def generar_receta_medica_pdf(
 
     pepper = get_privacy_pepper()
     sello_hmac = hmac.new(pepper.encode(), f"{folio_receta}|{paciente_nombre}|{fecha_emision}".encode(), hashlib.sha256).hexdigest()[:24].upper()
+    atendido_line = f"<div style='font-size:0.79rem;color:#334155;margin-top:2px;'><strong>Atendido por:</strong> {prof_resp}</div>" if prof_resp else ""
 
     auto_print_js = "<script>window.addEventListener('load', () => setTimeout(() => window.print(), 350));</script>" if auto_print == 1 else ""
 
@@ -5333,6 +6076,8 @@ def generar_receta_medica_pdf(
       <strong>📅 Próximo Control / Indicaciones Especiales:</strong>
       <div>{proximos_pasos}</div>
     </div>
+    {adendas_html}
+    {atendido_line}
 
     <div class="rx-footer">
       <div class="verification-box">
@@ -5361,8 +6106,8 @@ def generar_receta_medica_pdf(
 # =============================================================
 
 class VetPortalLoginRequest(BaseModel):
-    email: str = Field(..., min_length=4, max_length=120, example="daniela@alcazarvet.cl")
-    password: str = Field(..., min_length=3, max_length=120, example="Daniela2026!")
+    email: str = Field(..., min_length=4, max_length=120, example="vet@clinica.cl")
+    password: str = Field(..., min_length=3, max_length=120, example="••••••••••••")
     clinica_slug: Optional[str] = Field(default="dra-daniela-alcazar", max_length=60)
 
 
@@ -5406,51 +6151,76 @@ def trigger_n8n_triage_alert(payload: Dict[str, Any]) -> None:
 @app.post("/api/v1/covet/vet/login")
 def login_portal_veterinario(req: VetPortalLoginRequest, db: Session = Depends(get_db)):
     """
-    Autenticación exclusiva de uso interno para el Portal Clínico (Dra. Daniela Alcázar y equipo CoVet).
-    Entrada cerrada sin registro público.
+    Autenticación exclusiva para el Portal Clínico por clínica (PBKDF2-HMAC-SHA256 + sesión HMAC firmada).
+    Sin contraseñas fijas en el código fuente.
     """
     clean_email = req.email.strip().lower()
     clean_pass = req.password.strip()
-
-    valid_accounts = {
-        "daniela@alcazarvet.cl": ("Daniela2026!", "Dra. Daniela Alcázar", "dra-daniela-alcazar"),
-        "dra.daniela@alcazarvet.cl": ("Daniela2026!", "Dra. Daniela Alcázar", "dra-daniela-alcazar"),
-        "daniela@covet.cl": ("Daniela2026!", "Dra. Daniela Alcázar", "dra-daniela-alcazar"),
-        "admin@covet.cl": ("CoVet2026!", "Dra. Daniela Alcázar · CoVet", "dra-daniela-alcazar"),
-    }
-
-    matched = valid_accounts.get(clean_email)
-    is_valid_demo = clean_pass in ("Daniela2026!", "daniela2026", "2026", "CoVet2026!") and (
-        "daniela" in clean_email or "covet" in clean_email or "alcazar" in clean_email or matched is not None
-    )
-
-    if not is_valid_demo:
-        raise HTTPException(
-            status_code=401,
-            detail="Credenciales inválidas. Este es un portal clínico cerrado de uso exclusivo."
-        )
-
-    prof_name = matched[1] if matched else "Dra. Daniela Alcázar"
-    slug = (req.clinica_slug or (matched[2] if matched else "dra-daniela-alcazar")).strip().lower()
-
-    ahora = datetime.datetime.utcnow()
-    pepper = os.getenv("SECRET_KEY", "CoVetDefaultSecretKeyForDev2026")
-    session_token = hmac.new(
-        pepper.encode(),
-        f"{clean_email}|{slug}|{ahora.strftime('%Y-%m-%d')}".encode(),
-        hashlib.sha256
-    ).hexdigest()
+    slug = (req.clinica_slug or "dra-daniela-alcazar").strip().lower()
 
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
+    if not marca or marca.activo is False:
+        raise HTTPException(status_code=401, detail="Clínica no encontrada o inactiva.")
+
+    # Bootstrap seguro desde variable de entorno solo si aún no hay password_hash en BD
+    if not marca.password_hash:
+        bootstrap_pw = os.getenv("VET_DEFAULT_PASSWORD", "").strip()
+        if not bootstrap_pw:
+            raise HTTPException(
+                status_code=503,
+                detail="Contraseña de acceso aún no configurada para esta clínica. Solicita al administrador activarla."
+            )
+        if not hmac.compare_digest(clean_pass, bootstrap_pw):
+            raise HTTPException(
+                status_code=401,
+                detail="Credenciales inválidas. Este es un portal clínico cerrado de uso exclusivo."
+            )
+        marca.password_hash = hash_vet_password(bootstrap_pw)
+        if not marca.vet_email:
+            marca.vet_email = clean_email
+        db.commit()
+    else:
+        if not verify_vet_password(clean_pass, marca.password_hash):
+            raise HTTPException(
+                status_code=401,
+                detail="Credenciales inválidas. Este es un portal clínico cerrado de uso exclusivo."
+            )
+
+    if marca.vet_email:
+        allowed_emails = {marca.vet_email.strip().lower()}
+        if slug == "dra-daniela-alcazar":
+            allowed_emails.update({"daniela@alcazarvet.cl", "dra.daniela@alcazarvet.cl", "daniela@covet.cl", "admin@covet.cl"})
+        if clean_email not in allowed_emails:
+            raise HTTPException(
+                status_code=401,
+                detail="Correo no autorizado para acceder a esta clínica."
+            )
+
+    prof_name = marca.nombre_fantasia or "Profesional CoVet"
+    ttl_sec = 43200
+    session_token = issue_vet_session_token(slug, clean_email, prof_name, role="vet", ttl_seconds=ttl_sec)
+    ahora = datetime.datetime.utcnow()
+
+    record_clinical_audit(
+        db=db,
+        clinica_slug=slug,
+        actor=clean_email,
+        accion="VET_LOGIN",
+        entidad="clinicas_marca",
+        entidad_id=slug,
+        detalle=f"Inicio de sesión en portal clínico ({prof_name})",
+    )
+    db.commit()
 
     return {
         "status": "AUTHENTICATED",
         "session_token": session_token,
+        "expires_in": ttl_sec,
         "profesional": prof_name,
         "email": clean_email,
         "clinica_slug": slug,
-        "color_primario": marca.color_primario if marca else "#E91E63",
-        "nombre_clinica": marca.nombre_fantasia if marca else "Dra. Daniela Alcázar - Atención Veterinaria a Domicilio",
+        "color_primario": marca.color_primario or "#E91E63",
+        "nombre_clinica": marca.nombre_fantasia or "Clínica Veterinaria CoVet",
         "authenticated_at": ahora.isoformat()
     }
 
@@ -5473,9 +6243,11 @@ def suscribir_membresia_cuidado_continuo(
     if not clean_phone:
         clean_phone = req.tutor_telefono.strip()
 
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    target_slug = (req.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    tutor = _query_tutor_by_phone(db, clean_phone, target_slug)
     if not tutor:
         tutor = TutorDB(
+            clinica_slug=target_slug,
             nombre=req.tutor_nombre.strip(),
             telefono=clean_phone,
             email=req.tutor_email.strip() if req.tutor_email else None,
@@ -5501,11 +6273,13 @@ def suscribir_membresia_cuidado_continuo(
         db.flush()
 
     paciente = db.query(PacienteDB).filter(
+        PacienteDB.clinica_slug == target_slug,
         PacienteDB.tutor_id == tutor.id,
         PacienteDB.nombre.ilike(req.paciente_nombre.strip())
     ).first()
     if not paciente:
         paciente = PacienteDB(
+            clinica_slug=target_slug,
             tutor_id=tutor.id,
             nombre=req.paciente_nombre.strip(),
             especie=req.especie.strip() or "Canino",
@@ -5599,17 +6373,40 @@ def suscribir_membresia_cuidado_continuo(
 def listar_membresias_y_carnet_vivo(
     telefono: Optional[str] = None,
     paciente_nombre: Optional[str] = None,
+    clinica_slug: Optional[str] = None,
     limit: int = 25,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_admin_key: Optional[str] = Header(default=None),
     db: Session = Depends(get_db)
 ):
     """
-    Devuelve las suscripciones activas a la 'Membresía Cuidado Continuo' junto con el
-    Historial Clínico en Vivo 24/7 (vacunaciones, desparasitaciones y notas SOAP de la mascota).
+    Devuelve suscripciones activas a 'Membresía Cuidado Continuo' aisladas por clínica:
+    - Panel Veterinario autenticado (Bearer): lista hasta `limit` de su clínica.
+    - Carné Vivo Tutor (sin Bearer): requiere teléfono exacto válido (>=8 dígitos) y clinica_slug.
     """
-    query = db.query(MembresiaSuscripcionDB).order_by(MembresiaSuscripcionDB.created_at.desc())
-    rows = query.limit(limit).all()
+    raw_token = credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None
+    sess = decode_vet_session_token(raw_token)
+    is_admin = _is_valid_admin_key(x_admin_key)
 
     clean_filter_phone = normalizar_telefono_cl(telefono) if telefono else None
+    if not sess and not is_admin:
+        digits_only = "".join(c for c in str(telefono or "") if c.isdigit())
+        if len(digits_only) < 8 or not clean_filter_phone:
+            raise HTTPException(
+                status_code=401,
+                detail="Ingresa tu teléfono exacto para consultar tu Carné Vivo o inicia sesión como veterinario.",
+            )
+        target_slug = (clinica_slug or "dra-daniela-alcazar").strip().lower()
+    else:
+        target_slug = sess["slug"] if sess else (clinica_slug or "dra-daniela-alcazar").strip().lower()
+
+    query = (
+        db.query(MembresiaSuscripcionDB)
+        .filter(MembresiaSuscripcionDB.clinica_slug == target_slug)
+        .order_by(MembresiaSuscripcionDB.created_at.desc())
+    )
+    rows = query.limit(limit).all()
+
     result = []
 
     for m in rows:
@@ -5618,14 +6415,20 @@ def listar_membresias_y_carnet_vivo(
         if not tutor or not paciente:
             continue
 
-        if clean_filter_phone and clean_filter_phone not in (tutor.telefono or ""):
+        if not sess and not is_admin:
+            if (tutor.telefono or "").strip() != clean_filter_phone:
+                continue
+        elif clean_filter_phone and clean_filter_phone not in (tutor.telefono or ""):
             continue
         if paciente_nombre and paciente_nombre.strip().lower() not in (paciente.nombre or "").lower():
             continue
 
         fiches = (
             db.query(MedicalFicheDB)
-            .filter(MedicalFicheDB.paciente_id == paciente.id)
+            .filter(
+                MedicalFicheDB.paciente_id == paciente.id,
+                MedicalFicheDB.clinica_slug == target_slug,
+            )
             .order_by(MedicalFicheDB.fecha_creacion.desc())
             .limit(10)
             .all()
@@ -5633,6 +6436,7 @@ def listar_membresias_y_carnet_vivo(
         notas_clinicas = []
         for f in fiches:
             j = f.json_estructurado or {}
+            signed_html, _ = _build_signed_receta_urls(f.id, target_slug)
             notas_clinicas.append({
                 "fiche_id": str(f.id),
                 "fecha": (f.fecha_confirmacion or f.fecha_creacion or datetime.datetime.utcnow()).strftime("%d/%m/%Y %H:%M"),
@@ -5640,7 +6444,7 @@ def listar_membresias_y_carnet_vivo(
                 "plan_terapeutico": j.get("plan_terapeutico") or "",
                 "proximos_pasos": j.get("proximos_pasos") or "",
                 "resumen_amigable_tutor": j.get("resumen_amigable_tutor") or "",
-                "receta_pdf_url": f"/api/v1/covet/fiches/{f.id}/receta-pdf?vet=dra-daniela-alcazar"
+                "receta_pdf_url": signed_html
             })
 
         result.append({
@@ -5769,14 +6573,15 @@ def webhook_jelou_brain_mercadopago(
 def enviar_recordatorio_24h_anti_inasistencia(
     cita_id: int,
     background_tasks: BackgroundTasks,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db)
 ):
     """
-    Dispara el Recordatorio de Confirmación 24h Anti-Inasistencias (-33% No-Shows, estándar Iterait):
-    - Registra `recordatorio_24h_enviado = True` y `asistencia_confirmada = True` en `sintomas_triaje` de CitaDB.
-    - Despacha la alerta de recordatorio a n8n y devuelve el enlace directo de WhatsApp (`wa.me`).
+    Dispara el Recordatorio de Confirmación 24h Anti-Inasistencias (-33% No-Shows, estándar Iterait)
+    validando aislamiento multi-tenant por clinica_slug.
     """
-    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
+    clinica_slug = session["slug"]
+    cita = db.query(CitaDB).filter(CitaDB.id == cita_id, CitaDB.clinica_slug == clinica_slug).first()
     if not cita:
         raise HTTPException(status_code=404, detail=f"Cita #{cita_id} no encontrada.")
 
@@ -7164,7 +7969,7 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
         profile_name=profile_name,
         now_utc=ahora,
     )
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
     paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first() if cita else None
     has_tutor_email = bool(tutor and _extract_valid_email(tutor.email))
     rem_chile_str = _utc_to_chile_str(scheduled_rem.proximo_envio_utc) if (scheduled_rem and scheduled_rem.estado == "PENDIENTE") else None
@@ -8557,7 +9362,7 @@ def handle_meta_whatsapp_webhook(
             if step == "AWAITING_DOMICILIO_LOCATION" and user_text and not action_id and not lower_text.startswith("/"):
                 pending_cid = ctx.get("pending_confirm_cita_id") or ctx.get("active_cita_id")
                 cita = db.query(CitaDB).filter(CitaDB.id == pending_cid).first() if pending_cid else None
-                tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
                 clean_addr = user_text.strip()[:250]
                 if tutor:
                     tutor.direccion = clean_addr
@@ -8588,7 +9393,7 @@ def handle_meta_whatsapp_webhook(
             if step == "AWAITING_TUTOR_EMAIL" and user_text and not action_id and not lower_text.startswith("/"):
                 parsed_email = _extract_valid_email(user_text)
                 if parsed_email:
-                    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                    tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
                     if tutor:
                         tutor.email = parsed_email
                         tutor.actualizado_at = ahora
@@ -8657,7 +9462,7 @@ def handle_meta_whatsapp_webhook(
                 ctx.pop("triage_paciente_id", None)
                 ctx.pop("triage_paciente", None)
                 ctx.pop("triage_especie", None)
-                tutor_ref = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                tutor_ref = _query_tutor_by_phone(db, clean_phone, clinica_slug)
                 pets = (
                     db.query(PacienteDB)
                     .filter(PacienteDB.tutor_id == tutor_ref.id)
@@ -8731,7 +9536,7 @@ def handle_meta_whatsapp_webhook(
 
             if action_id.startswith("TRIAGE_PET_"):
                 pet_id_str = action_id.replace("TRIAGE_PET_", "")
-                tutor_ref = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                tutor_ref = _query_tutor_by_phone(db, clean_phone, clinica_slug)
                 pet_obj = (
                     db.query(PacienteDB)
                     .filter(PacienteDB.id == int(pet_id_str), PacienteDB.tutor_id == tutor_ref.id)
@@ -9054,9 +9859,10 @@ def handle_meta_whatsapp_webhook(
                 motivo = ctx.get("triage_motivo", "Consulta agendada en WhatsApp")
 
                 # Crear Tutor, Paciente y Cita (HOLD_15_MIN) en PostgreSQL asociados al clinica_slug de la doctora
-                tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                tutor = _query_tutor_by_phone(db, clean_phone, clinica_slug)
                 if not tutor:
                     tutor = TutorDB(
+                        clinica_slug=clinica_slug,
                         nombre=profile_name,
                         telefono=clean_phone,
                         consentimiento_ley21719=True,
@@ -9087,6 +9893,7 @@ def handle_meta_whatsapp_webhook(
                     )
                 if not paciente and selected_pet_name:
                     paciente = PacienteDB(
+                        clinica_slug=clinica_slug,
                         tutor_id=tutor.id,
                         nombre=selected_pet_name[:80],
                         especie=especie,
@@ -9099,6 +9906,7 @@ def handle_meta_whatsapp_webhook(
                     paciente = db.query(PacienteDB).filter(PacienteDB.tutor_id == tutor.id).first()
                 if not paciente:
                     paciente = PacienteDB(
+                        clinica_slug=clinica_slug,
                         tutor_id=tutor.id,
                         nombre=f"Mascota de {profile_name.split()[0]}",
                         especie=especie,
@@ -10064,13 +10872,13 @@ def listar_recordatorios_clinicos(
     clinica_slug: Optional[str] = Query(default=None),
     estado: Optional[str] = Query(default=None),
     limit: int = Query(default=60, ge=1, le=200),
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db),
 ):
-    """Lista recordatorios clínicos programados y la Bandeja $0 de envíos fuera de ventana 24h."""
+    """Lista recordatorios clínicos programados y la Bandeja $0 de la clínica autenticada."""
     now_utc = datetime.datetime.utcnow()
-    q = db.query(ClinicalReminderDB)
-    if clinica_slug:
-        q = q.filter(ClinicalReminderDB.clinica_slug == clinica_slug.strip().lower())
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (clinica_slug or session["slug"]).strip().lower()
+    q = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.clinica_slug == target_slug)
     if estado:
         q = q.filter(ClinicalReminderDB.estado == estado.strip().upper())
 
@@ -10094,18 +10902,20 @@ def listar_recordatorios_clinicos(
 @app.post("/api/v1/covet/recordatorios")
 def crear_recordatorio_clinico_manual(
     req: ManualReminderCreateRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db),
 ):
-    """Crea un recordatorio clínico manual (vacuna, desparasitación, glucosa, tratamiento)."""
+    """Crea un recordatorio clínico manual dentro de la clínica autenticada."""
     if req.frecuencia_horas and not req.duracion_dias:
         raise HTTPException(
             status_code=400,
             detail="Debes indicar por cuántos días se repetirá el recordatorio cada X horas.",
         )
 
+    target_slug = session["slug"] if session.get("role") != "superadmin" else req.clinica_slug.strip().lower()
     now_utc = datetime.datetime.utcnow()
     clean_phone = normalizar_telefono_cl(req.tutor_telefono) or req.tutor_telefono.strip()
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, target_slug)
     if tutor and tutor.activo_whatsapp is False:
         raise HTTPException(
             status_code=403,
@@ -10117,7 +10927,7 @@ def crear_recordatorio_clinico_manual(
     total_dosis = max(1, (dur * 24) // freq) if (freq and dur) else 1
     next_utc = compute_next_reminder_utc(req.dias_desde_hoy, freq, now_utc=now_utc)
     rem = ClinicalReminderDB(
-        clinica_slug=req.clinica_slug.strip().lower(),
+        clinica_slug=target_slug,
         tutor_id=tutor.id if tutor else None,
         tutor_nombre=req.tutor_nombre.strip(),
         tutor_telefono=clean_phone,
@@ -10139,6 +10949,16 @@ def crear_recordatorio_clinico_manual(
         updated_at=now_utc,
     )
     db.add(rem)
+    db.flush()
+    record_clinical_audit(
+        db=db,
+        clinica_slug=target_slug,
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion="REMINDER_CREADO",
+        entidad="clinical_reminders",
+        entidad_id=str(rem.id),
+        detalle=f"{rem.paciente_nombre}: {rem.titulo}",
+    )
     db.commit()
     db.refresh(rem)
     within_24h, _ = _is_within_24h_whatsapp_window(db, clean_phone, now_utc)
@@ -10146,25 +10966,47 @@ def crear_recordatorio_clinico_manual(
 
 
 @app.post("/api/v1/covet/recordatorios/{rem_id}/mark-manual-sent")
-def marcar_recordatorio_manual_enviado(rem_id: int, db: Session = Depends(get_db)):
+def marcar_recordatorio_manual_enviado(
+    rem_id: int,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """Marca un recordatorio de la Bandeja $0 como enviado manualmente vía wa.me."""
-    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    rem = db.query(ClinicalReminderDB).filter(
+        ClinicalReminderDB.id == rem_id,
+        ClinicalReminderDB.clinica_slug == session["slug"],
+    ).first()
     if not rem:
         raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
     now_utc = datetime.datetime.utcnow()
     _advance_reminder_on_manual_action(rem, now_utc)
     rem.delivery_mode = "MANUAL_BANDEJA"
+    record_clinical_audit(
+        db=db,
+        clinica_slug=session["slug"],
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion="REMINDER_MANUAL_SENT",
+        entidad="clinical_reminders",
+        entidad_id=str(rem.id),
+        detalle=rem.titulo,
+    )
     db.commit()
     db.refresh(rem)
     within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
     return {"status": "UPDATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
 
 
-
 @app.post("/api/v1/covet/recordatorios/{rem_id}/retry-auto")
-def reintentar_envio_automatico_recordatorio(rem_id: int, db: Session = Depends(get_db)):
+def reintentar_envio_automatico_recordatorio(
+    rem_id: int,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """Intenta enviar el recordatorio vía WhatsApp API (si la ventana de 24h está abierta)."""
-    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    rem = db.query(ClinicalReminderDB).filter(
+        ClinicalReminderDB.id == rem_id,
+        ClinicalReminderDB.clinica_slug == session["slug"],
+    ).first()
     if not rem:
         raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
     now_utc = datetime.datetime.utcnow()
@@ -10178,10 +11020,14 @@ def reintentar_envio_automatico_recordatorio(rem_id: int, db: Session = Depends(
 def actualizar_recordatorio_clinico(
     rem_id: int,
     req: ReminderPatchRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db),
 ):
     """Pausa, reactiva o actualiza días/lectura de un recordatorio clínico."""
-    rem = db.query(ClinicalReminderDB).filter(ClinicalReminderDB.id == rem_id).first()
+    rem = db.query(ClinicalReminderDB).filter(
+        ClinicalReminderDB.id == rem_id,
+        ClinicalReminderDB.clinica_slug == session["slug"],
+    ).first()
     if not rem:
         raise HTTPException(status_code=404, detail="Recordatorio no encontrado.")
     now_utc = datetime.datetime.utcnow()
@@ -10193,6 +11039,15 @@ def actualizar_recordatorio_clinico(
     if req.valor_registrado is not None:
         rem.valor_registrado = req.valor_registrado.strip()
     rem.updated_at = now_utc
+    record_clinical_audit(
+        db=db,
+        clinica_slug=session["slug"],
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion=f"REMINDER_{rem.estado}",
+        entidad="clinical_reminders",
+        entidad_id=str(rem.id),
+        detalle=f"Estado={rem.estado} | Dias={rem.duracion_dias}",
+    )
     db.commit()
     db.refresh(rem)
     within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
@@ -10315,7 +11170,7 @@ def handle_whatsapp_location_message(
     }
     ctx["last_gps_ubicacion"] = gps_payload
 
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, tenant_cfg.get("clinica_slug"))
     if tutor and (loc_addr or not tutor.direccion):
         tutor.direccion = loc_addr or f"GPS {lat_f:.5f}, {lon_f:.5f}"
 
@@ -10629,6 +11484,23 @@ def _build_receta_medica_pdf_bytes(
         cur_y = _draw_wrapped_block("CERTIFICADO / RECOMENDACIONES", cert_rec, cur_y, max_lines=3)
     if cur_y > 195:
         cur_y = _draw_wrapped_block("PROXIMOS PASOS Y CONTROL", proximos, cur_y, max_lines=4)
+    prof_resp = str(fiche.profesional_responsable or json_data.get("profesional_responsable") or "").strip()
+    if prof_resp and cur_y > 168:
+        ops.append(
+            f"BT /F1 8.8 Tf 0.25 0.25 0.30 rg 50 {cur_y} Td (".encode("ascii")
+            + _pdf_safe_text(f"Atendido por: {prof_resp}")
+            + b") Tj ET\n"
+        )
+        cur_y -= 13
+    adendas_rows = (
+        getattr(fiche, "adendas", None) or []
+    )
+    if adendas_rows and cur_y > 155:
+        ad_summary = " | ".join(
+            f"[{a.created_at.strftime('%d/%m %H:%M') if a.created_at else ''}] {a.profesional_responsable}: {a.nota}"
+            for a in adendas_rows
+        )
+        cur_y = _draw_wrapped_block("ADENDAS / NOTAS ACLARATORIAS INMUTABLES", ad_summary, cur_y, max_lines=3)
 
     # Embedded handwritten signature image if configured
     sig_img = _open_signature_pil_image(marca.firma_base64 if marca else None)
@@ -10712,14 +11584,28 @@ def _resolve_marca_for_fiche(db: Session, fiche: MedicalFicheDB, vet: Optional[s
 def descargar_receta_medica_binaria_pdf(
     task_id: uuid.UUID,
     vet: Optional[str] = None,
+    sig: Optional[str] = Query(default=None),
+    exp: Optional[int] = Query(default=None),
+    token: Optional[str] = Query(default=None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_admin_key: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """Genera el archivo PDF binario oficial de la Receta Médica con firma manuscrita."""
+    """Genera el PDF binario oficial (protegido por sesión clínica o firma temporal HMAC para Meta WhatsApp)."""
     fiche = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == task_id).first()
     if not fiche:
         raise HTTPException(status_code=404, detail="Ficha clínica no encontrada.")
-    marca, _ = _resolve_marca_for_fiche(db, fiche, vet=vet)
-    contrato = db.query(VetDPAContratoDB).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
+    marca, fiche_slug = _resolve_marca_for_fiche(db, fiche, vet=vet)
+    authorized = _is_valid_admin_key(x_admin_key) or _verify_resource_sig("receta_pdf", str(fiche.id), fiche_slug, sig, exp)
+    if not authorized:
+        raw_token = (credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None) or token
+        sess = decode_vet_session_token(raw_token)
+        if sess and sess.get("slug") == (fiche.clinica_slug or fiche_slug).strip().lower():
+            authorized = True
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Enlace de descarga PDF no autorizado o expirado.")
+
+    contrato = db.query(VetDPAContratoDB).filter(VetDPAContratoDB.clinica_slug == fiche_slug).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
     pdf_bytes, folio = _build_receta_medica_pdf_bytes(fiche, marca, contrato)
     return Response(
         content=pdf_bytes,
@@ -10740,7 +11626,8 @@ def _send_receta_pdf_doc_whatsapp(
     if not PUBLIC_API_BASE_URL.startswith("https://"):
         return {"dispatched_to_meta": False, "reason": "NO_HTTPS_BASE"}
     tenant_cfg = WHATSAPP_VET_TENANTS.get(clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
-    pdf_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/fiches/{fiche.id}/receta.pdf?vet={clinica_slug}"
+    _, signed_pdf_path = _build_signed_receta_urls(fiche.id, clinica_slug)
+    pdf_url = f"{PUBLIC_API_BASE_URL}{signed_pdf_path}"
     safe_pet = "".join(c for c in (paciente_nombre or "Mascota") if c.isalnum() or c in ("-", "_")) or "Mascota"
     return send_whatsapp_cloud_message(
         tutor_phone,
@@ -10800,7 +11687,7 @@ def _flush_pending_recetas_for_phone(
     ahora: datetime.datetime,
 ) -> List[Dict[str, Any]]:
     """Si el tutor tenía una receta pendiente y acaba de abrir ventana 24h (QR/'Hola'), la envía sola."""
-    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    tutor = _query_tutor_by_phone(db, clean_phone, tenant_cfg.get("clinica_slug"))
     if not tutor or tutor.activo_whatsapp is False:
         return []
     cutoff = ahora - datetime.timedelta(hours=72)
@@ -10833,9 +11720,13 @@ def _flush_pending_recetas_for_phone(
 
 
 @app.get("/api/v1/covet/clinicas/{slug}/firma")
-def obtener_firma_y_qr_doctor(slug: str, db: Session = Depends(get_db)):
-    """Devuelve firma manuscrita, registro profesional y QR de atención 24h de la clínica."""
-    clean_slug = slug.strip().lower()
+def obtener_firma_y_qr_doctor(
+    slug: str,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    """Devuelve firma manuscrita, registro profesional y QR de atención 24h de la clínica autenticada."""
+    clean_slug = session["slug"] if session.get("role") != "superadmin" else slug.strip().lower()
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
     tenant_cfg = WHATSAPP_VET_TENANTS.get(clean_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
     wa_digits = "".join(c for c in str((marca.whatsapp_contacto if marca else None) or tenant_cfg.get("telefono_contacto") or "15551551411") if c.isdigit())
@@ -10853,9 +11744,16 @@ def obtener_firma_y_qr_doctor(slug: str, db: Session = Depends(get_db)):
 
 
 @app.put("/api/v1/covet/clinicas/{slug}/firma")
-def guardar_firma_doctor(slug: str, req: DoctorSignatureUpsertRequest, db: Session = Depends(get_db)):
+def guardar_firma_doctor(
+    slug: str,
+    req: DoctorSignatureUpsertRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """Guarda la firma manuscrita dibujada en Canvas y el registro profesional del doctor."""
-    clean_slug = slug.strip().lower()
+    clean_slug = session["slug"] if session.get("role") != "superadmin" else slug.strip().lower()
+    if session.get("role") != "superadmin" and slug.strip().lower() != clean_slug:
+        raise HTTPException(status_code=403, detail="No puedes modificar la firma de otra clínica.")
     ahora = datetime.datetime.utcnow()
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
     if not marca:
@@ -10875,11 +11773,19 @@ def guardar_firma_doctor(slug: str, req: DoctorSignatureUpsertRequest, db: Sessi
     if req.firma_base64 is not None:
         marca.firma_base64 = _clean_flow_base64(req.firma_base64) or None
     marca.updated_at = ahora
-    # Invalidar caché PNG de láminas autogeneradas para que incluyan la firma actualizada
     db.query(DoctorEducationalCardDB).filter(
         DoctorEducationalCardDB.clinica_slug == clean_slug,
         DoctorEducationalCardDB.es_imagen_subida.is_(False),
     ).update({"image_base64": None, "updated_at": ahora}, synchronize_session=False)
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clean_slug,
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion="FIRMA_ACTUALIZADA",
+        entidad="clinicas_marca",
+        entidad_id=clean_slug,
+        detalle=f"Registro={marca.registro_profesional or ''}",
+    )
     db.commit()
     db.refresh(marca)
     return {
@@ -11047,15 +11953,16 @@ def listar_laminas_educativas(
     clinica_slug: Optional[str] = None,
     especie: Optional[str] = None,
     solo_aprobadas: Optional[bool] = None,
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db),
 ):
-    clean_slug = clinica_slug.strip().lower() if clinica_slug else None
-    if clean_slug:
-        ensure_starter_edu_cards_for_clinic(db, clean_slug)
+    clean_slug = session["slug"] if session.get("role") != "superadmin" else (clinica_slug or session["slug"]).strip().lower()
+    ensure_starter_edu_cards_for_clinic(db, clean_slug)
 
-    q = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.activo.is_(True))
-    if clean_slug:
-        q = q.filter(DoctorEducationalCardDB.clinica_slug == clean_slug)
+    q = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.activo.is_(True),
+        DoctorEducationalCardDB.clinica_slug == clean_slug,
+    )
     if especie and especie.strip().lower() != "todas":
         q = q.filter(DoctorEducationalCardDB.especie == especie.strip())
     if solo_aprobadas is not None:
@@ -11073,9 +11980,13 @@ def listar_laminas_educativas(
 
 
 @app.post("/api/v1/covet/educacion/cards")
-def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depends(get_db)):
+def crear_lamina_educativa(
+    req: EducationalCardCreateRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """Crea una lámina: acepta imagen subida O la genera con color, nombre y firma del doctor."""
-    slug = req.clinica_slug.strip().lower()
+    slug = session["slug"] if session.get("role") != "superadmin" else req.clinica_slug.strip().lower()
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
     tenant_cfg = WHATSAPP_VET_TENANTS.get(slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
     doc_name = (marca.nombre_fantasia if marca else None) or tenant_cfg["nombre_doctora"]
@@ -11125,9 +12036,18 @@ def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depe
 
 
 @app.put("/api/v1/covet/educacion/cards/{card_id}")
-def actualizar_lamina_educativa(card_id: int, req: EducationalCardUpdateRequest, db: Session = Depends(get_db)):
-    """Edita título, especie, palabras clave, puntos o imagen de una lámina y la regenera con la firma del doctor."""
-    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
+def actualizar_lamina_educativa(
+    card_id: int,
+    req: EducationalCardUpdateRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    """Edita título, especie, palabras clave, puntos o imagen de una lámina dentro de la clínica autenticada."""
+    card = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.id == card_id,
+        DoctorEducationalCardDB.clinica_slug == session["slug"],
+        DoctorEducationalCardDB.activo.is_(True),
+    ).first()
     if not card:
         raise HTTPException(status_code=404, detail="Lámina no encontrada.")
     content_changed = False
@@ -11170,9 +12090,14 @@ def actualizar_lamina_educativa(card_id: int, req: EducationalCardUpdateRequest,
 def aprobar_lamina_educativa(
     card_id: int,
     aprobada: bool = Query(default=True),
+    session: Dict[str, Any] = Depends(require_vet_session),
     db: Session = Depends(get_db),
 ):
-    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
+    card = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.id == card_id,
+        DoctorEducationalCardDB.clinica_slug == session["slug"],
+        DoctorEducationalCardDB.activo.is_(True),
+    ).first()
     if not card:
         raise HTTPException(status_code=404, detail="Lámina no encontrada.")
     card.aprobada = aprobada
@@ -11186,9 +12111,13 @@ def aprobar_lamina_educativa(
 
 
 @app.post("/api/v1/covet/educacion/cards/approve-bulk")
-def aprobar_laminas_en_lote(req: BulkApproveCardsRequest, db: Session = Depends(get_db)):
-    """Permite al doctor aprobar o pausar en 1 clic todas las láminas de su perfil o de una especie."""
-    slug = req.clinica_slug.strip().lower()
+def aprobar_laminas_en_lote(
+    req: BulkApproveCardsRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    """Permite al doctor aprobar o pausar en 1 clic todas las láminas de su clínica."""
+    slug = session["slug"] if session.get("role") != "superadmin" else req.clinica_slug.strip().lower()
     ensure_starter_edu_cards_for_clinic(db, slug)
     q = db.query(DoctorEducationalCardDB).filter(
         DoctorEducationalCardDB.clinica_slug == slug,
@@ -11202,8 +12131,15 @@ def aprobar_laminas_en_lote(req: BulkApproveCardsRequest, db: Session = Depends(
 
 
 @app.delete("/api/v1/covet/educacion/cards/{card_id}")
-def eliminar_lamina_educativa(card_id: int, db: Session = Depends(get_db)):
-    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id).first()
+def eliminar_lamina_educativa(
+    card_id: int,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    card = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.id == card_id,
+        DoctorEducationalCardDB.clinica_slug == session["slug"],
+    ).first()
     if not card:
         raise HTTPException(status_code=404, detail="Lámina no encontrada.")
     card.activo = False
@@ -11212,10 +12148,16 @@ def eliminar_lamina_educativa(card_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/covet/educacion/blocks")
-def listar_bloqueos_pacientes(clinica_slug: Optional[str] = None, db: Session = Depends(get_db)):
-    q = db.query(PatientCardBlockDB).filter(PatientCardBlockDB.activo.is_(True))
-    if clinica_slug:
-        q = q.filter(PatientCardBlockDB.clinica_slug == clinica_slug.strip().lower())
+def listar_bloqueos_pacientes(
+    clinica_slug: Optional[str] = None,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (clinica_slug or session["slug"]).strip().lower()
+    q = db.query(PatientCardBlockDB).filter(
+        PatientCardBlockDB.activo.is_(True),
+        PatientCardBlockDB.clinica_slug == target_slug,
+    )
     blocks = q.order_by(PatientCardBlockDB.id.desc()).all()
     return {
         "status": "OK",
@@ -11235,13 +12177,17 @@ def listar_bloqueos_pacientes(clinica_slug: Optional[str] = None, db: Session = 
 
 
 @app.post("/api/v1/covet/educacion/blocks")
-def crear_bloqueo_paciente_lamina(req: PatientBlockCreateRequest, db: Session = Depends(get_db)):
+def crear_bloqueo_paciente_lamina(
+    req: PatientBlockCreateRequest,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
     """Bloquea una lámina (o todas) para un paciente puntual exigiendo indicaciones personalizadas."""
     clean_ind = req.indicaciones_personalizadas.strip()
     if len(clean_ind) < 5:
         raise HTTPException(status_code=400, detail="Debes escribir las indicaciones personalizadas para este paciente al bloquearlo.")
     clean_phone = normalizar_telefono_cl(req.tutor_telefono) or req.tutor_telefono.strip()
-    slug = req.clinica_slug.strip().lower()
+    slug = session["slug"] if session.get("role") != "superadmin" else req.clinica_slug.strip().lower()
     ahora = datetime.datetime.utcnow()
 
     existing = db.query(PatientCardBlockDB).filter(
@@ -11270,8 +12216,18 @@ def crear_bloqueo_paciente_lamina(req: PatientBlockCreateRequest, db: Session = 
             updated_at=ahora,
         )
         db.add(blk)
-        db.commit()
-        db.refresh(blk)
+        db.flush()
+    record_clinical_audit(
+        db=db,
+        clinica_slug=slug,
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion="LAMINA_BLOQUEADA",
+        entidad="patient_card_blocks",
+        entidad_id=str(blk.id),
+        detalle=f"Paciente={blk.paciente_nombre} | Card={blk.card_id or 'TODAS'}",
+    )
+    db.commit()
+    db.refresh(blk)
     return {
         "status": "SAVED",
         "block": {
@@ -11286,11 +12242,27 @@ def crear_bloqueo_paciente_lamina(req: PatientBlockCreateRequest, db: Session = 
 
 
 @app.delete("/api/v1/covet/educacion/blocks/{block_id}")
-def eliminar_bloqueo_paciente(block_id: int, db: Session = Depends(get_db)):
-    blk = db.query(PatientCardBlockDB).filter(PatientCardBlockDB.id == block_id).first()
+def eliminar_bloqueo_paciente(
+    block_id: int,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    blk = db.query(PatientCardBlockDB).filter(
+        PatientCardBlockDB.id == block_id,
+        PatientCardBlockDB.clinica_slug == session["slug"],
+    ).first()
     if not blk:
         raise HTTPException(status_code=404, detail="Bloqueo no encontrado.")
     blk.activo = False
+    record_clinical_audit(
+        db=db,
+        clinica_slug=session["slug"],
+        actor=session.get("prof") or session.get("email") or "Vet",
+        accion="LAMINA_DESBLOQUEADA",
+        entidad="patient_card_blocks",
+        entidad_id=str(blk.id),
+        detalle=f"Paciente={blk.paciente_nombre}",
+    )
     db.commit()
     return {"status": "DELETED", "id": block_id}
 
