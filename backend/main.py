@@ -602,6 +602,94 @@ def get_tenant_flow_banner(clinica_slug: Optional[str], db: Optional[Session] = 
     return _load_banner_base64("covet_default_flow_banner.b64")
 
 
+WHATSAPP_BANNER_COOLDOWN_DAYS = int(os.getenv("WHATSAPP_BANNER_COOLDOWN_DAYS", "15"))
+
+
+def get_tenant_banner_url(
+    clinica_slug: Optional[str],
+    db: Optional[Session] = None,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """
+    Resuelve la URL HTTPS pública del banner PNG correspondiente al perfil de veterinaria:
+    1. URL explícita configurada en `tenant_cfg['flow_banner_url']`.
+    2. URL explícita guardada en PostgreSQL (`clinicas_marca.flow_banner_url`).
+    3. Endpoint público dinámico `/api/v1/covet/whatsapp/banners/{slug}.png`, que sirve
+       el banner propio guardado en DB o el fallback corporativo del doctor.
+    """
+    slug = (
+        clinica_slug
+        or (tenant_cfg or {}).get("clinica_slug")
+        or "covet-default"
+    ).strip().lower()
+
+    cfg_url = str((tenant_cfg or {}).get("flow_banner_url") or "").strip()
+    if cfg_url.startswith("https://"):
+        return cfg_url
+
+    if db is not None and slug:
+        marca = db.query(ClinicaMarcaDB).filter(
+            ClinicaMarcaDB.slug == slug,
+            ClinicaMarcaDB.activo.is_(True),
+        ).first()
+        if marca and marca.flow_banner_url:
+            db_url = str(marca.flow_banner_url).strip()
+            if db_url.startswith("https://"):
+                return db_url
+
+    if PUBLIC_API_BASE_URL.startswith("https://"):
+        return f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/banners/{slug}.png"
+    return None
+
+
+def should_show_welcome_banner(
+    session_is_new: bool,
+    previous_updated_at: Optional[datetime.datetime],
+    session_ctx: Optional[Dict[str, Any]],
+    clinica_slug: str,
+    now: Optional[datetime.datetime] = None,
+) -> bool:
+    """
+    Determina si corresponde mostrar el banner gráfico de bienvenida del doctor:
+    - True en el primer contacto del paciente (sesión nueva o primera vez con este doctor).
+    - True si han pasado >= 15 días (`WHATSAPP_BANNER_COOLDOWN_DAYS`) sin escribir según
+      `WhatsAppSessionDB.updated_at` o desde la última vez que vio el banner de este doctor.
+    """
+    if session_is_new or previous_updated_at is None:
+        return True
+
+    current_now = now or datetime.datetime.utcnow()
+    cooldown = datetime.timedelta(days=WHATSAPP_BANNER_COOLDOWN_DAYS)
+    if (current_now - previous_updated_at) >= cooldown:
+        return True
+
+    shown_map = (session_ctx or {}).get("banner_shown_at")
+    if not isinstance(shown_map, dict) or not shown_map.get(clinica_slug):
+        return True
+
+    try:
+        last_shown_dt = datetime.datetime.fromisoformat(str(shown_map[clinica_slug]))
+        if (current_now - last_shown_dt) >= cooldown:
+            return True
+    except (TypeError, ValueError):
+        return True
+
+    return False
+
+
+def mark_welcome_banner_shown(
+    session_ctx: Dict[str, Any],
+    clinica_slug: str,
+    now: Optional[datetime.datetime] = None,
+) -> None:
+    """Registra la fecha UTC en que se mostró el banner de bienvenida de un doctor en `context_json`."""
+    current_now = now or datetime.datetime.utcnow()
+    existing = session_ctx.get("banner_shown_at")
+    shown_map = dict(existing) if isinstance(existing, dict) else {}
+    shown_map[clinica_slug] = current_now.isoformat()
+    session_ctx["banner_shown_at"] = shown_map
+
+
 def seed_dra_daniela_alcazar() -> None:
     """Siembra de forma idempotente la marca blanca, banner WhatsApp Flow y DPA de la Dra. Daniela Alcázar (#E91E63)."""
     db = SessionLocal()
@@ -5094,31 +5182,37 @@ def send_whatsapp_cloud_message(
 
 def build_wa_main_menu_interactive(
     profile_name: str = "Tutor(a)",
-    tenant_cfg: Optional[Dict[str, Any]] = None
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    banner_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Construye el Menú Principal Interactivo de WhatsApp adaptado dinámicamente
     a la veterinaria activa (Dra. Daniela Alcázar, 2ª Veterinaria Piloto o futuros clientes).
+    Si `banner_url` es HTTPS válido, renderiza el banner del doctor como cabecera gráfica.
     """
     t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
     precio_mem_str = format_clp(t.get("precio_membresia_clp", 8990))
+    clean_banner_url = (banner_url or "").strip()
+    header_payload: Dict[str, Any] = (
+        {"type": "image", "image": {"link": clean_banner_url}}
+        if clean_banner_url.startswith("https://")
+        else {"type": "text", "text": t["header_menu"][:60]}
+    )
+    body_text = (
+        f"¡Hola *{profile_name}*! Bienvenido(a) al canal clínico oficial de "
+        f"*{t['nombre_doctora']} — {t['subtitulo_servicio']}*.\n\n"
+        f"{t['leyenda_especies']}\n"
+        f"📍 *Cobertura:* {t.get('comunas_cobertura', 'Santiago')}\n\n"
+        "Toda tu atención, triaje, membresía, carné 24/7 y pago ocurren *100% aquí dentro de WhatsApp* sin abrir páginas externas.\n\n"
+        "Selecciona qué necesitas hoy:"
+    )[:1020]
     return {
         "type": "interactive",
         "interactive": {
             "type": "button",
-            "header": {
-                "type": "text",
-                "text": t["header_menu"][:60]
-            },
+            "header": header_payload,
             "body": {
-                "text": (
-                    f"¡Hola *{profile_name}*! Bienvenido(a) al canal clínico oficial de "
-                    f"*{t['nombre_doctora']} — {t['subtitulo_servicio']}*.\n\n"
-                    f"{t['leyenda_especies']}\n"
-                    f"📍 *Cobertura:* {t.get('comunas_cobertura', 'Santiago')}\n\n"
-                    "Toda tu atención, triaje, membresía, carné 24/7 y pago ocurren *100% aquí dentro de WhatsApp* sin abrir páginas externas.\n\n"
-                    "Selecciona qué necesitas hoy:"
-                )
+                "text": body_text
             },
             "footer": {
                 "text": "Recepción 24/7 • Ley 21.719 • Colmevet & SAG"
@@ -5150,6 +5244,42 @@ def build_wa_main_menu_interactive(
             }
         }
     }
+
+
+def build_wa_main_menu_for_session(
+    profile_name: str,
+    tenant_cfg: Dict[str, Any],
+    db: Optional[Session],
+    session_is_new: bool,
+    previous_updated_at: Optional[datetime.datetime],
+    session_ctx: Dict[str, Any],
+    now: Optional[datetime.datetime] = None,
+    force_banner: bool = False,
+) -> Dict[str, Any]:
+    """
+    Construye el Menú Principal inyectando automáticamente el banner del doctor activo
+    en el primer contacto o tras >= 15 días de inactividad (`WhatsAppSessionDB.updated_at`).
+    """
+    current_now = now or datetime.datetime.utcnow()
+    clinica_slug = tenant_cfg["clinica_slug"]
+    show_banner = force_banner or should_show_welcome_banner(
+        session_is_new=session_is_new,
+        previous_updated_at=previous_updated_at,
+        session_ctx=session_ctx,
+        clinica_slug=clinica_slug,
+        now=current_now,
+    )
+    banner_url: Optional[str] = None
+    if show_banner:
+        banner_url = get_tenant_banner_url(clinica_slug, db=db, tenant_cfg=tenant_cfg)
+        if banner_url:
+            mark_welcome_banner_shown(session_ctx, clinica_slug, current_now)
+
+    return build_wa_main_menu_interactive(
+        profile_name=profile_name,
+        tenant_cfg=tenant_cfg,
+        banner_url=banner_url,
+    )
 
 
 def build_wa_membership_card_interactive(tenant_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -5589,6 +5719,9 @@ def configure_whatsapp_vet_tenant(req: WhatsAppTenantConfigRequest, db: Session 
             clean_b64 = _clean_flow_base64(req.flow_banner_base64)
             marca.flow_banner_base64 = clean_b64 or None
             base_cfg["has_flow_banner"] = bool(clean_b64)
+            if clean_b64 and not req.flow_banner_url and not marca.flow_banner_url and PUBLIC_API_BASE_URL.startswith("https://"):
+                marca.flow_banner_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/banners/{slug}.png"
+                base_cfg["flow_banner_url"] = marca.flow_banner_url
         if req.flow_banner_url is not None:
             marca.flow_banner_url = req.flow_banner_url.strip() or None
             base_cfg["flow_banner_url"] = marca.flow_banner_url
@@ -5685,8 +5818,11 @@ def handle_meta_whatsapp_webhook(
                     user_text = inter.get("nfm_reply", {}).get("response_json", "{}")
 
             # 1. Recuperar o crear sesión conversacional en PostgreSQL
+            session_is_new = False
+            previous_updated_at: Optional[datetime.datetime] = None
             session_row = db.query(WhatsAppSessionDB).filter(WhatsAppSessionDB.telefono == clean_phone).first()
             if not session_row:
+                session_is_new = True
                 session_row = WhatsAppSessionDB(
                     telefono=clean_phone,
                     profile_name=profile_name,
@@ -5697,57 +5833,71 @@ def handle_meta_whatsapp_webhook(
                 db.add(session_row)
                 db.commit()
                 db.refresh(session_row)
+            else:
+                previous_updated_at = session_row.updated_at
 
             ctx = dict(session_row.context_json) if isinstance(session_row.context_json, dict) else {}
             step = session_row.current_step or "MAIN_MENU"
             lower_text = user_text.lower().strip()
 
             # =========================================================
-            # COMANDOS DE DESARROLLADOR (/modo daniela | /modo vet2 | /modo info)
+            # COMANDOS DE DESARROLLADOR (/modo daniela | /modo vet2 | /banner)
             # Permite probar todos los perfiles desde el número gratuito de Meta
             # =========================================================
-            if lower_text.startswith("/modo"):
+            if lower_text.startswith("/modo") or lower_text.startswith("/banner"):
                 parts_cmd = lower_text.split()
-                arg = parts_cmd[1] if len(parts_cmd) > 1 else "info"
+                is_banner_preview = parts_cmd[0] == "/banner"
+                arg = parts_cmd[1] if len(parts_cmd) > 1 else ("current" if is_banner_preview else "info")
                 if arg in ("daniela", "dra-daniela-alcazar", "1"):
                     ctx["dev_tenant_override"] = "dra-daniela-alcazar"
-                elif arg in ("vet2", "piloto2", "vet-piloto-2", "2"):
+                elif arg in ("vet2", "piloto2", "vet-piloto-2", "2", "default", "covet"):
                     ctx["dev_tenant_override"] = "vet-piloto-2"
                 elif arg in ("auto", "reset"):
                     ctx.pop("dev_tenant_override", None)
                 elif arg in WHATSAPP_VET_TENANTS:
                     ctx["dev_tenant_override"] = arg
 
-                session_row.context_json = ctx
+                active_tenant = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
+                menu_payload = build_wa_main_menu_for_session(
+                    profile_name=profile_name,
+                    tenant_cfg=active_tenant,
+                    db=db,
+                    session_is_new=session_is_new,
+                    previous_updated_at=previous_updated_at,
+                    session_ctx=ctx,
+                    now=ahora,
+                    force_banner=is_banner_preview,
+                )
+                session_row.context_json = dict(ctx)
                 session_row.current_step = "MAIN_MENU"
                 session_row.updated_at = ahora
                 db.commit()
 
-                active_tenant = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        {
-                            "type": "text",
-                            "text": {
-                                "body": (
-                                    "🛠️ *Modo Sandbox Desarrollador Activo*\n\n"
-                                    f"• *Perfil activo:* {active_tenant['nombre_doctora']} (`{active_tenant['clinica_slug']}`)\n"
-                                    f"• *Especies:* {', '.join(active_tenant['especies_habilitadas'])}\n"
-                                    f"• *Domicilio:* {format_clp(active_tenant['precio_domicilio_clp'])} | *Telemedicina:* {format_clp(active_tenant['precio_telemedicina_clp'])}\n"
-                                    f"• *Phone Number ID detectado:* `{incoming_phone_id or 'SANDBOX_DEFAULT'}`\n\n"
-                                    "_A continuación se despliega el menú nativo tal como lo verán los pacientes de esta doctora:_"
-                                )
-                            }
-                        },
-                        tenant_cfg=active_tenant,
-                        incoming_phone_number_id=incoming_phone_id
+                if not is_banner_preview:
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        "🛠️ *Modo Sandbox Desarrollador Activo*\n\n"
+                                        f"• *Perfil activo:* {active_tenant['nombre_doctora']} (`{active_tenant['clinica_slug']}`)\n"
+                                        f"• *Especies:* {', '.join(active_tenant['especies_habilitadas'])}\n"
+                                        f"• *Domicilio:* {format_clp(active_tenant['precio_domicilio_clp'])} | *Telemedicina:* {format_clp(active_tenant['precio_telemedicina_clp'])}\n"
+                                        f"• *Phone Number ID detectado:* `{incoming_phone_id or 'SANDBOX_DEFAULT'}`\n\n"
+                                        "_A continuación se despliega el menú nativo tal como lo verán los pacientes de esta doctora:_"
+                                    )
+                                }
+                            },
+                            tenant_cfg=active_tenant,
+                            incoming_phone_number_id=incoming_phone_id
+                        )
                     )
-                )
                 outbound_dispatches.append(
                     send_whatsapp_cloud_message(
                         raw_from,
-                        build_wa_main_menu_interactive(profile_name, active_tenant),
+                        menu_payload,
                         tenant_cfg=active_tenant,
                         incoming_phone_number_id=incoming_phone_id
                     )
@@ -5835,7 +5985,7 @@ def handle_meta_whatsapp_webhook(
             # =========================================================
             # COMANDO O BOTÓN: HABLAR CON LA DOCTORA (RUTA DE ESCAPE HUMANO ANTI-DESPERDICIO)
             # =========================================================
-            if action_id == "BTN_HABLAR_HUMANO" or any(w in lower_text for w in ["humano", "doctora", "llamar", "hablar con", "telefono", "teléfono", "urgente"]):
+            if action_id == "BTN_HABLAR_HUMANO" or any(w in lower_text for w in ["humano", "con la doctora", "con doctora", "llamar", "hablar con", "telefono", "teléfono", "urgente"]):
                 tel_doc = tenant_cfg.get("telefono_contacto", "+56987654321")
                 session_row.current_step = "MAIN_MENU"
                 session_row.updated_at = ahora
@@ -5876,13 +6026,65 @@ def handle_meta_whatsapp_webhook(
                     )
                 )
                 continue
+
+            # =========================================================
+            # MENÚ PRINCIPAL Y BIENVENIDA CON BANNER MULTI-VETERINARIA
+            # Se muestra con el banner gráfico en el primer contacto o tras >= 15 días sin escribir
+            # =========================================================
+            normalized_greeting = lower_text.strip("¡!¿?., ")
+            menu_keywords = {"menu", "menú", "inicio", "start", "volver"}
+            greeting_keywords = {
+                "hola", "buenas", "buenos dias", "buenos días",
+                "buenas tardes", "buenas noches", "hi", "hello",
+            }
+            direct_intent_keywords = ("membres", "8990", "plan", "carn", "historial")
+            urgent_opening_keywords = (
+                "respira", "ahog", "asfix", "cianosis", "atropell", "golpe", "sangr",
+                "herid", "fractur", "convuls", "vomit", "diarre", "decaid", "no come",
+                "dolor", "renguea", "cojea", "fiebre", "enferm",
+            )
+            banner_due_now = should_show_welcome_banner(
+                session_is_new=session_is_new,
+                previous_updated_at=previous_updated_at,
+                session_ctx=ctx,
+                clinica_slug=clinica_slug,
+                now=ahora,
+            )
+            is_explicit_menu = (
+                action_id == "BTN_MENU_PRINCIPAL"
+                or normalized_greeting in menu_keywords
+                or (
+                    normalized_greeting in greeting_keywords
+                    and step not in ("AWAITING_SUB_PET_NAME", "AWAITING_TRIAGE_SYMPTOMS")
+                )
+            )
+            is_first_or_15d_welcome = (
+                banner_due_now
+                and not action_id
+                and not is_receipt_media
+                and step == "MAIN_MENU"
+                and not lower_text.startswith("/")
+                and not any(k in lower_text for k in direct_intent_keywords)
+                and not any(k in lower_text for k in urgent_opening_keywords)
+            )
+            if is_explicit_menu or is_first_or_15d_welcome:
+                menu_payload = build_wa_main_menu_for_session(
+                    profile_name=profile_name,
+                    tenant_cfg=tenant_cfg,
+                    db=db,
+                    session_is_new=session_is_new,
+                    previous_updated_at=previous_updated_at,
+                    session_ctx=ctx,
+                    now=ahora,
+                )
+                session_row.context_json = dict(ctx)
                 session_row.current_step = "MAIN_MENU"
                 session_row.updated_at = ahora
                 db.commit()
                 outbound_dispatches.append(
                     send_whatsapp_cloud_message(
                         raw_from,
-                        build_wa_main_menu_interactive(profile_name, tenant_cfg),
+                        menu_payload,
                         tenant_cfg=tenant_cfg,
                         incoming_phone_number_id=incoming_phone_id
                     )
@@ -6510,10 +6712,23 @@ def handle_meta_whatsapp_webhook(
                 continue
 
             # Fallback amigable: mostrar Menú Principal Interactivo de la doctora activa
+            fallback_menu = build_wa_main_menu_for_session(
+                profile_name=profile_name,
+                tenant_cfg=tenant_cfg,
+                db=db,
+                session_is_new=session_is_new,
+                previous_updated_at=previous_updated_at,
+                session_ctx=ctx,
+                now=ahora,
+            )
+            session_row.context_json = dict(ctx)
+            session_row.current_step = "MAIN_MENU"
+            session_row.updated_at = ahora
+            db.commit()
             outbound_dispatches.append(
                 send_whatsapp_cloud_message(
                     raw_from,
-                    build_wa_main_menu_interactive(profile_name, tenant_cfg),
+                    fallback_menu,
                     tenant_cfg=tenant_cfg,
                     incoming_phone_number_id=incoming_phone_id
                 )
