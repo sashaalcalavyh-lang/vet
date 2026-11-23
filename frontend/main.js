@@ -4228,27 +4228,160 @@ async function loadEducacionTabData() {
   }
 }
 
+let cachedEduCards = [];
+let currentEduFilterSpecies = 'Todas';
+let currentEduFilterStatus = 'all';
+
+const eduCardsStatsEl = document.getElementById('edu-cards-stats');
+const btnApproveVisibleEdu = document.getElementById('btn-approve-visible-edu');
+const btnCancelEduEdit = document.getElementById('btn-cancel-edu-edit');
+const eduEditIdInput = document.getElementById('edu-card-edit-id');
+const btnSaveEduCard = document.getElementById('btn-save-edu-card');
+
+document.querySelectorAll('.edu-filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    currentEduFilterSpecies = btn.dataset.eduSpecies || 'Todas';
+    document.querySelectorAll('.edu-filter-btn').forEach(b => {
+      b.style.background = b === btn ? 'rgba(233,30,99,0.16)' : '';
+      b.style.color = b === btn ? '#e91e63' : '';
+      b.style.fontWeight = b === btn ? '700' : '';
+    });
+    renderEduCardsGallery(cachedEduCards);
+  });
+});
+
+document.querySelectorAll('.edu-filter-status-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const st = btn.dataset.eduStatus || 'all';
+    currentEduFilterStatus = currentEduFilterStatus === st ? 'all' : st;
+    document.querySelectorAll('.edu-filter-status-btn').forEach(b => {
+      const active = b.dataset.eduStatus === currentEduFilterStatus;
+      b.style.background = active ? 'rgba(13,148,136,0.16)' : '';
+      b.style.color = active ? '#0d9488' : '';
+      b.style.fontWeight = active ? '700' : '';
+    });
+    renderEduCardsGallery(cachedEduCards);
+  });
+});
+
+if (btnApproveVisibleEdu) {
+  btnApproveVisibleEdu.addEventListener('click', async () => {
+    const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const esp = currentEduFilterSpecies === 'Todas' ? null : currentEduFilterSpecies;
+    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/cards/approve-bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clinica_slug: slug, especie: esp, aprobada: true })
+    });
+    if (res.ok) {
+      showToast(`✅ Láminas ${esp ? `de ${esp}` : 'completas'} aprobadas para envío por WhatsApp.`, 'success');
+      loadEducacionTabData();
+    }
+  });
+}
+
+if (btnCancelEduEdit) {
+  btnCancelEduEdit.addEventListener('click', () => {
+    if (formEduCard) formEduCard.reset();
+    if (eduEditIdInput) eduEditIdInput.value = '';
+    if (btnSaveEduCard) btnSaveEduCard.textContent = '💾 Guardar y Aprobar Lámina';
+    btnCancelEduEdit.classList.add('hidden');
+  });
+}
+
 function renderEduCardsGallery(cards) {
+  cachedEduCards = Array.isArray(cards) ? cards : [];
   if (blockCardSelect) {
     blockCardSelect.innerHTML = `<option value="">🚫 Todas las láminas generales</option>` +
-      cards.map(c => `<option value="${c.id}">🖼️ ${escapeHtml(c.titulo)}</option>`).join('');
+      cachedEduCards.map(c => `<option value="${c.id}">${c.aprobada ? '✅' : '⏳'} ${escapeHtml(c.especie || 'General')} · ${escapeHtml(c.titulo)}</option>`).join('');
+  }
+  const approvedTotal = cachedEduCards.filter(c => c.aprobada).length;
+  if (eduCardsStatsEl) {
+    eduCardsStatsEl.textContent = `Total: ${cachedEduCards.length} láminas (${approvedTotal} aprobadas • ${cachedEduCards.length - approvedTotal} pendientes)`;
   }
   if (!eduCardsGallery) return;
-  if (!cards.length) {
-    eduCardsGallery.innerHTML = `<p style="font-size:0.84rem; color:var(--text-dim);">Aún no hay láminas aprobadas para esta clínica.</p>`;
+
+  const filtered = cachedEduCards.filter(c => {
+    if (currentEduFilterSpecies !== 'Todas' && (c.especie || 'General') !== currentEduFilterSpecies) return false;
+    if (currentEduFilterStatus === 'approved' && !c.aprobada) return false;
+    if (currentEduFilterStatus === 'pending' && c.aprobada) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    eduCardsGallery.innerHTML = `<p style="font-size:0.84rem; color:var(--text-dim);">Sin láminas en este filtro.</p>`;
     return;
   }
-  eduCardsGallery.innerHTML = cards.map(c => `
-    <div class="glass-panel" style="padding:0.6rem; border-radius:10px; border:1px solid rgba(233,30,99,0.22);">
-      <img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.titulo)}" style="width:100%; border-radius:8px; margin-bottom:0.45rem; border:1px solid #f1f5f9;">
-      <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(c.titulo)}</div>
-      <div style="font-size:0.78rem; color:var(--text-dim); margin:0.2rem 0;">🔑 ${escapeHtml(c.keywords)}</div>
-      <button type="button" class="btn-del-edu-card" data-card-id="${c.id}"
-        style="margin-top:0.35rem; background:none; border:1px solid rgba(239,68,68,0.4); color:#dc2626; border-radius:6px; padding:0.25rem 0.5rem; font-size:0.76rem; cursor:pointer;">
-        🗑️ Eliminar
-      </button>
-    </div>
-  `).join('');
+
+  eduCardsGallery.innerHTML = filtered.map(c => {
+    const statusBadge = c.aprobada
+      ? `<span class="cita-status-tag confirmed" style="font-size:0.72rem;">✅ Aprobada</span>`
+      : `<span class="cita-status-tag hold" style="font-size:0.72rem; background:rgba(245,158,11,0.16); color:#d97706;">⏳ Pendiente</span>`;
+    const codeTag = c.codigo_plantilla ? `<code>${escapeHtml(c.codigo_plantilla)}</code> · ` : '';
+    const bulletsHtml = Array.isArray(c.bullet_points) && c.bullet_points.length
+      ? `<ul style="margin:0.3rem 0 0.45rem 1rem; padding:0; font-size:0.77rem; color:var(--text-dim);">${c.bullet_points.slice(0, 3).map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+      : '';
+
+    return `
+      <div class="glass-panel" style="padding:0.65rem; border-radius:10px; border:1px solid ${c.aprobada ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)'}; display:flex; flex-direction:column; justify-content:space-between;">
+        <div>
+          <img loading="lazy" src="${escapeHtml(c.image_url)}?v=${c.aprobada ? '1' : '0'}" alt="${escapeHtml(c.titulo)}"
+            style="width:100%; border-radius:8px; margin-bottom:0.45rem; border:1px solid #f1f5f9; background:#fff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.25rem;">
+            <small style="font-weight:700; color:#e91e63;">${codeTag}${escapeHtml(c.especie || 'General')}</small>
+            ${statusBadge}
+          </div>
+          <div style="font-weight:700; font-size:0.88rem;">${escapeHtml(c.titulo)}</div>
+          ${bulletsHtml}
+          <div style="font-size:0.74rem; color:var(--text-dim); margin-bottom:0.45rem;">🔑 ${escapeHtml(c.keywords)}</div>
+        </div>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.25rem;">
+          <button type="button" class="btn-approve-edu-card" data-card-id="${c.id}" data-next-approved="${!c.aprobada}"
+            style="flex:1; padding:0.3rem 0.45rem; border-radius:6px; border:1px solid ${c.aprobada ? 'rgba(148,163,184,0.4)' : 'rgba(16,185,129,0.45)'}; background:${c.aprobada ? 'transparent' : 'rgba(16,185,129,0.14)'}; color:${c.aprobada ? 'inherit' : '#059669'}; font-weight:700; font-size:0.76rem; cursor:pointer;">
+            ${c.aprobada ? '⏸ Pausar' : '✅ Aprobar'}
+          </button>
+          <button type="button" class="btn-edit-edu-card" data-card-id="${c.id}"
+            style="padding:0.3rem 0.5rem; border-radius:6px; border:1px solid rgba(59,130,246,0.4); background:rgba(59,130,246,0.1); color:#2563eb; font-weight:700; font-size:0.76rem; cursor:pointer;">
+            ✏️ Editar
+          </button>
+          <button type="button" class="btn-del-edu-card" data-card-id="${c.id}"
+            style="padding:0.3rem 0.45rem; border-radius:6px; border:1px solid rgba(239,68,68,0.4); background:none; color:#dc2626; font-size:0.76rem; cursor:pointer;">
+            🗑️
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  eduCardsGallery.querySelectorAll('.btn-approve-edu-card').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const nextVal = btn.dataset.nextApproved === 'true';
+      await fetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}/approve?aprobada=${nextVal}`, { method: 'POST' });
+      loadEducacionTabData();
+      showToast(nextVal ? '✅ Lámina aprobada y activa en WhatsApp.' : '⏸ Lámina pausada.', 'success');
+    });
+  });
+
+  eduCardsGallery.querySelectorAll('.btn-edit-edu-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const card = cachedEduCards.find(x => String(x.id) === String(btn.dataset.cardId));
+      if (!card) return;
+      if (eduEditIdInput) eduEditIdInput.value = card.id;
+      const espEl = document.getElementById('edu-card-especie');
+      if (espEl) espEl.value = card.especie || 'General';
+      const catEl = document.getElementById('edu-card-categoria');
+      if (catEl) catEl.value = card.categoria || 'Cuidados';
+      const titEl = document.getElementById('edu-card-titulo');
+      if (titEl) titEl.value = card.titulo || '';
+      const kwEl = document.getElementById('edu-card-keywords');
+      if (kwEl) kwEl.value = card.keywords || '';
+      const bulEl = document.getElementById('edu-card-bullets');
+      if (bulEl) bulEl.value = Array.isArray(card.bullet_points) ? card.bullet_points.join('\n') : '';
+      if (btnSaveEduCard) btnSaveEduCard.textContent = '✅ Guardar Cambios y Aprobar';
+      if (btnCancelEduEdit) btnCancelEduEdit.classList.remove('hidden');
+      formEduCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
 
   eduCardsGallery.querySelectorAll('.btn-del-edu-card').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -4326,6 +4459,8 @@ if (btnCopyVetQrLink) {
 if (formEduCard) {
   formEduCard.addEventListener('submit', async () => {
     const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const editId = eduEditIdInput ? eduEditIdInput.value.trim() : '';
+    const especie = document.getElementById('edu-card-especie')?.value || 'General';
     const titulo = document.getElementById('edu-card-titulo')?.value.trim() || '';
     const categoria = document.getElementById('edu-card-categoria')?.value.trim() || 'Cuidados';
     const keywords = document.getElementById('edu-card-keywords')?.value.trim() || '';
@@ -4346,16 +4481,21 @@ if (formEduCard) {
       });
     }
 
-    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/cards`, {
-      method: 'POST',
+    const url = editId
+      ? `${API_BASE}/api/v1/covet/educacion/cards/${encodeURIComponent(editId)}`
+      : `${API_BASE}/api/v1/covet/educacion/cards`;
+    const res = await fetch(url, {
+      method: editId ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         clinica_slug: slug,
+        especie,
         titulo,
         categoria,
         keywords,
         bullet_points: bulletsRaw.split('\n').map(s => s.trim()).filter(Boolean),
-        image_base64: imageB64
+        image_base64: imageB64,
+        aprobada: true
       })
     });
     if (!res.ok) {
@@ -4363,7 +4503,10 @@ if (formEduCard) {
       return;
     }
     formEduCard.reset();
-    showToast('🖼️ Lámina educativa guardada y lista para WhatsApp.', 'success');
+    if (eduEditIdInput) eduEditIdInput.value = '';
+    if (btnSaveEduCard) btnSaveEduCard.textContent = '💾 Guardar y Aprobar Lámina';
+    if (btnCancelEduEdit) btnCancelEduEdit.classList.add('hidden');
+    showToast(editId ? '✏️ Lámina actualizada, aprobada y regenerada con tu firma.' : '🖼️ Lámina educativa guardada y aprobada.', 'success');
     loadEducacionTabData();
   });
 }

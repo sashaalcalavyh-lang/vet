@@ -400,12 +400,16 @@ class DoctorEducationalCardDB(Base):
     __tablename__ = "doctor_educational_cards"
     id = Column(Integer, primary_key=True, index=True)
     clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    codigo_plantilla = Column(String(16), nullable=True, index=True)
+    especie = Column(String(40), nullable=False, default="General", index=True)
     titulo = Column(String(140), nullable=False)
     categoria = Column(String(60), nullable=False, default="Cuidados")
     keywords = Column(Text, nullable=False, default="")
     bullet_points = Column(JSONB, default=list)
     image_base64 = Column(Text, nullable=True)
     firma_texto = Column(String(140), nullable=True)
+    aprobada = Column(Boolean, default=False)
+    es_imagen_subida = Column(Boolean, default=False)
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
@@ -599,6 +603,11 @@ def run_safe_migrations(engine_instance):
                 );
             """))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_doctor_cards_slug ON doctor_educational_cards (clinica_slug);"))
+            conn.execute(text("ALTER TABLE doctor_educational_cards ADD COLUMN IF NOT EXISTS codigo_plantilla VARCHAR(16);"))
+            conn.execute(text("ALTER TABLE doctor_educational_cards ADD COLUMN IF NOT EXISTS especie VARCHAR(40) DEFAULT 'General';"))
+            conn.execute(text("ALTER TABLE doctor_educational_cards ADD COLUMN IF NOT EXISTS aprobada BOOLEAN DEFAULT FALSE;"))
+            conn.execute(text("ALTER TABLE doctor_educational_cards ADD COLUMN IF NOT EXISTS es_imagen_subida BOOLEAN DEFAULT FALSE;"))
+            conn.execute(text("UPDATE doctor_educational_cards SET aprobada = TRUE, especie = 'Conejos', codigo_plantilla = 'C1' WHERE titulo LIKE '%puede comer tu conejo%' AND codigo_plantilla IS NULL;"))
 
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS patient_card_blocks (
@@ -4256,6 +4265,7 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
     if marca.flow_banner_url:
         base_tenant["flow_banner_url"] = marca.flow_banner_url
     WHATSAPP_VET_TENANTS[clean_slug] = base_tenant
+    ensure_starter_edu_cards_for_clinic(db, clean_slug)
     logger.info(f"[White-Label] Marca '{clean_slug}' guardada (DPA: {marca.dpa_aceptado}).")
     return {
         **_branding_public(marca),
@@ -8936,11 +8946,29 @@ class DoctorSignatureUpsertRequest(BaseModel):
 
 class EducationalCardCreateRequest(BaseModel):
     clinica_slug: str = Field(default="dra-daniela-alcazar", max_length=60)
+    especie: str = Field(default="General", max_length=40)
     titulo: str = Field(..., min_length=2, max_length=140)
     categoria: str = Field(default="Cuidados", max_length=60)
     keywords: str = Field(..., min_length=2, max_length=400)
     bullet_points: List[str] = Field(default_factory=list)
     image_base64: Optional[str] = Field(default=None, max_length=1500000)
+    aprobada: bool = Field(default=True)
+
+
+class EducationalCardUpdateRequest(BaseModel):
+    especie: Optional[str] = Field(default=None, max_length=40)
+    titulo: Optional[str] = Field(default=None, min_length=2, max_length=140)
+    categoria: Optional[str] = Field(default=None, max_length=60)
+    keywords: Optional[str] = Field(default=None, min_length=2, max_length=400)
+    bullet_points: Optional[List[str]] = Field(default=None)
+    aprobada: Optional[bool] = Field(default=None)
+    image_base64: Optional[str] = Field(default=None, max_length=1500000)
+
+
+class BulkApproveCardsRequest(BaseModel):
+    clinica_slug: str = Field(default="dra-daniela-alcazar", max_length=60)
+    especie: Optional[str] = Field(default=None, max_length=40)
+    aprobada: bool = Field(default=True)
 
 
 class PatientBlockCreateRequest(BaseModel):
@@ -9395,6 +9423,11 @@ def guardar_firma_doctor(slug: str, req: DoctorSignatureUpsertRequest, db: Sessi
     if req.firma_base64 is not None:
         marca.firma_base64 = _clean_flow_base64(req.firma_base64) or None
     marca.updated_at = ahora
+    # Invalidar caché PNG de láminas autogeneradas para que incluyan la firma actualizada
+    db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.clinica_slug == clean_slug,
+        DoctorEducationalCardDB.es_imagen_subida.is_(False),
+    ).update({"image_base64": None, "updated_at": ahora}, synchronize_session=False)
     db.commit()
     db.refresh(marca)
     return {
@@ -9432,81 +9465,164 @@ def _serialize_edu_card(c: DoctorEducationalCardDB) -> Dict[str, Any]:
     return {
         "id": c.id,
         "clinica_slug": c.clinica_slug,
+        "codigo_plantilla": c.codigo_plantilla,
+        "especie": c.especie or "General",
         "titulo": c.titulo,
         "categoria": c.categoria,
         "keywords": c.keywords,
         "bullet_points": c.bullet_points or [],
         "firma_texto": c.firma_texto,
         "image_url": f"{PUBLIC_API_BASE_URL}/api/v1/covet/educacion/cards/{c.id}.png",
+        "aprobada": bool(c.aprobada),
+        "es_imagen_subida": bool(c.es_imagen_subida),
         "activo": bool(c.activo),
     }
+
+
+def _load_starter_catalog() -> List[Dict[str, Any]]:
+    try:
+        from backend.edu_catalog import STARTER_EDUCATIONAL_CARDS
+        return STARTER_EDUCATIONAL_CARDS
+    except ImportError:
+        from edu_catalog import STARTER_EDUCATIONAL_CARDS
+        return STARTER_EDUCATIONAL_CARDS
+
+
+def ensure_starter_edu_cards_for_clinic(db: Session, clinica_slug: str) -> int:
+    """
+    Siembra idempotentemente las 50 láminas iniciales (P1-P10, G1-G10, C1-C10, Y1-Y10, E1-E10)
+    para el perfil médico dado. Quedan listas para editar o aprobar (`aprobada=False`),
+    preservando `aprobada=True` si ya había una tarjeta previa aprobada.
+    """
+    slug = (clinica_slug or "").strip().lower()
+    if not slug:
+        return 0
+    catalog = _load_starter_catalog()
+    existing_rows = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.clinica_slug == slug
+    ).all()
+    existing_codes = {r.codigo_plantilla for r in existing_rows if r.codigo_plantilla}
+    existing_titles = {r.titulo.strip().lower() for r in existing_rows if r.titulo}
+
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    doc_name = (marca.nombre_fantasia if marca else None) or tenant_cfg["nombre_doctora"]
+    doc_reg = (marca.registro_profesional if marca and marca.registro_profesional else "Médico Veterinario")
+
+    added = 0
+    ahora = datetime.datetime.utcnow()
+    for item in catalog:
+        code = item["codigo"]
+        if code in existing_codes or item["titulo"].strip().lower() in existing_titles:
+            continue
+        card = DoctorEducationalCardDB(
+            clinica_slug=slug,
+            codigo_plantilla=code,
+            especie=item["especie"],
+            titulo=item["titulo"][:140],
+            categoria=item["categoria"][:60],
+            keywords=item["keywords"],
+            bullet_points=list(item["bullet_points"]),
+            image_base64=None,
+            firma_texto=f"{doc_name} • {doc_reg}"[:140],
+            aprobada=False,
+            es_imagen_subida=False,
+            activo=True,
+            created_at=ahora,
+            updated_at=ahora,
+        )
+        db.add(card)
+        added += 1
+    if added > 0:
+        db.commit()
+    return added
 
 
 def _seed_default_educational_cards() -> None:
     db = SessionLocal()
     try:
-        exists = db.query(DoctorEducationalCardDB).filter(
-            DoctorEducationalCardDB.clinica_slug == "dra-daniela-alcazar"
-        ).first()
-        if not exists:
-            marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == "dra-daniela-alcazar").first()
-            bullets = [
-                "80% Heno fresco ilimitado para dientes y digestión.",
-                "15% Verduras de hoja verde (rúcula, achicoria, escarola).",
-                "5% Pellet de buena calidad + agua limpia siempre disponible.",
-                "EVITAR: lechuga iceberg, pan, galletas, palta o cebolla.",
-            ]
-            png_bytes = _render_educational_card_png_bytes(
-                titulo="¿Qué puede comer tu conejo?",
-                categoria="Nutrición Exóticos",
-                bullet_points=bullets,
-                nombre_doctora="Dra. Daniela Alcázar",
-                registro_profesional=(marca.registro_profesional if marca and marca.registro_profesional else "Medicina Veterinaria • Exóticos"),
-                color_primario=(marca.color_primario if marca else "#E91E63"),
-                firma_base64=(marca.firma_base64 if marca else None),
-            )
-            card = DoctorEducationalCardDB(
-                clinica_slug="dra-daniela-alcazar",
-                titulo="¿Qué puede comer tu conejo?",
-                categoria="Nutrición Exóticos",
-                keywords="comer conejo, dieta conejo, alimentacion conejo, heno, verdura conejo, que come",
-                bullet_points=bullets,
-                image_base64=base64.b64encode(png_bytes).decode("ascii"),
-                firma_texto="Dra. Daniela Alcázar",
-                activo=True,
-            )
-            db.add(card)
-            db.commit()
+        slugs = {"dra-daniela-alcazar", "vet-piloto-2"}
+        for m in db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.activo.is_(True)).all():
+            if m.slug:
+                slugs.add(m.slug.strip().lower())
+        for s in slugs:
+            ensure_starter_edu_cards_for_clinic(db, s)
     except Exception as exc:
-        logger.warning(f"[EduCards Seed] No se pudo sembrar lámina inicial: {exc}")
+        logger.warning(f"[EduCards Seed] No se pudo sembrar catálogo inicial: {exc}")
     finally:
         db.close()
+
+
+def _render_card_png_on_demand(db: Session, card: DoctorEducationalCardDB) -> bytes:
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == card.clinica_slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(card.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    doc_name = (marca.nombre_fantasia if marca else None) or tenant_cfg["nombre_doctora"]
+    doc_reg = (marca.registro_profesional if marca and marca.registro_profesional else "Médico Veterinario")
+    png_bytes = _render_educational_card_png_bytes(
+        titulo=card.titulo,
+        categoria=f"{card.especie or 'General'} • {card.categoria}",
+        bullet_points=list(card.bullet_points or []),
+        nombre_doctora=doc_name,
+        registro_profesional=doc_reg,
+        color_primario=(marca.color_primario if marca else "#E91E63"),
+        firma_base64=(marca.firma_base64 if marca else None),
+    )
+    card.image_base64 = base64.b64encode(png_bytes).decode("ascii")
+    card.firma_texto = f"{doc_name} • {doc_reg}"[:140]
+    card.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return png_bytes
 
 
 @app.get("/api/v1/covet/educacion/cards/{card_id}.png")
 def obtener_lamina_educativa_png(card_id: int, db: Session = Depends(get_db)):
     card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
-    if not card or not card.image_base64:
+    if not card:
         raise HTTPException(status_code=404, detail="Lámina no encontrada.")
+    if card.image_base64:
+        png_bytes = base64.b64decode(_clean_flow_base64(card.image_base64))
+    else:
+        png_bytes = _render_card_png_on_demand(db, card)
     return Response(
-        content=base64.b64decode(_clean_flow_base64(card.image_base64)),
+        content=png_bytes,
         media_type="image/png",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "no-cache, must-revalidate"},
     )
 
 
 @app.get("/api/v1/covet/educacion/cards")
-def listar_laminas_educativas(clinica_slug: Optional[str] = None, db: Session = Depends(get_db)):
+def listar_laminas_educativas(
+    clinica_slug: Optional[str] = None,
+    especie: Optional[str] = None,
+    solo_aprobadas: Optional[bool] = None,
+    db: Session = Depends(get_db),
+):
+    clean_slug = clinica_slug.strip().lower() if clinica_slug else None
+    if clean_slug:
+        ensure_starter_edu_cards_for_clinic(db, clean_slug)
+
     q = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.activo.is_(True))
-    if clinica_slug:
-        q = q.filter(DoctorEducationalCardDB.clinica_slug == clinica_slug.strip().lower())
-    cards = q.order_by(DoctorEducationalCardDB.id.desc()).all()
-    return {"status": "OK", "cards": [_serialize_edu_card(c) for c in cards]}
+    if clean_slug:
+        q = q.filter(DoctorEducationalCardDB.clinica_slug == clean_slug)
+    if especie and especie.strip().lower() != "todas":
+        q = q.filter(DoctorEducationalCardDB.especie == especie.strip())
+    if solo_aprobadas is not None:
+        q = q.filter(DoctorEducationalCardDB.aprobada.is_(solo_aprobadas))
+
+    cards = q.order_by(DoctorEducationalCardDB.aprobada.desc(), DoctorEducationalCardDB.codigo_plantilla.asc().nullslast(), DoctorEducationalCardDB.id.desc()).all()
+    approved_count = sum(1 for c in cards if c.aprobada)
+    return {
+        "status": "OK",
+        "total": len(cards),
+        "approved_count": approved_count,
+        "pending_count": len(cards) - approved_count,
+        "cards": [_serialize_edu_card(c) for c in cards],
+    }
 
 
 @app.post("/api/v1/covet/educacion/cards")
 def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depends(get_db)):
-    """Crea una lámina aprobada: acepta imagen subida O la genera con color, nombre y firma del doctor."""
+    """Crea una lámina: acepta imagen subida O la genera con color, nombre y firma del doctor."""
     slug = req.clinica_slug.strip().lower()
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
     tenant_cfg = WHATSAPP_VET_TENANTS.get(slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
@@ -9514,6 +9630,7 @@ def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depe
     doc_reg = (marca.registro_profesional if marca and marca.registro_profesional else "Médico Veterinario")
 
     clean_upload = _clean_flow_base64(req.image_base64)
+    is_uploaded = bool(clean_upload)
     if clean_upload:
         from PIL import Image
         import io
@@ -9524,7 +9641,7 @@ def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depe
     else:
         png_bytes = _render_educational_card_png_bytes(
             titulo=req.titulo.strip(),
-            categoria=req.categoria.strip(),
+            categoria=f"{req.especie.strip()} • {req.categoria.strip()}",
             bullet_points=req.bullet_points,
             nombre_doctora=doc_name,
             registro_profesional=doc_reg,
@@ -9536,12 +9653,15 @@ def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depe
     ahora = datetime.datetime.utcnow()
     card = DoctorEducationalCardDB(
         clinica_slug=slug,
+        especie=req.especie.strip()[:40],
         titulo=req.titulo.strip()[:140],
         categoria=req.categoria.strip()[:60],
         keywords=req.keywords.strip(),
         bullet_points=[b.strip() for b in req.bullet_points if b.strip()],
         image_base64=final_b64,
         firma_texto=f"{doc_name} • {doc_reg}"[:140],
+        aprobada=bool(req.aprobada),
+        es_imagen_subida=is_uploaded,
         activo=True,
         created_at=ahora,
         updated_at=ahora,
@@ -9550,6 +9670,83 @@ def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depe
     db.commit()
     db.refresh(card)
     return {"status": "CREATED", "card": _serialize_edu_card(card)}
+
+
+@app.put("/api/v1/covet/educacion/cards/{card_id}")
+def actualizar_lamina_educativa(card_id: int, req: EducationalCardUpdateRequest, db: Session = Depends(get_db)):
+    """Edita título, especie, palabras clave, puntos o imagen de una lámina y la regenera con la firma del doctor."""
+    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Lámina no encontrada.")
+    content_changed = False
+    if req.especie is not None:
+        card.especie = req.especie.strip()[:40]
+        content_changed = True
+    if req.titulo is not None:
+        card.titulo = req.titulo.strip()[:140]
+        content_changed = True
+    if req.categoria is not None:
+        card.categoria = req.categoria.strip()[:60]
+        content_changed = True
+    if req.keywords is not None:
+        card.keywords = req.keywords.strip()
+    if req.bullet_points is not None:
+        card.bullet_points = [b.strip() for b in req.bullet_points if b.strip()]
+        content_changed = True
+    if req.aprobada is not None:
+        card.aprobada = bool(req.aprobada)
+
+    clean_upload = _clean_flow_base64(req.image_base64)
+    if clean_upload:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(base64.b64decode(clean_upload))).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        card.image_base64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        card.es_imagen_subida = True
+    elif content_changed and not card.es_imagen_subida:
+        card.image_base64 = None
+
+    card.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    db.refresh(card)
+    return {"status": "UPDATED", "card": _serialize_edu_card(card)}
+
+
+@app.post("/api/v1/covet/educacion/cards/{card_id}/approve")
+def aprobar_lamina_educativa(
+    card_id: int,
+    aprobada: bool = Query(default=True),
+    db: Session = Depends(get_db),
+):
+    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Lámina no encontrada.")
+    card.aprobada = aprobada
+    if aprobada and not card.image_base64 and not card.es_imagen_subida:
+        _render_card_png_on_demand(db, card)
+    else:
+        card.updated_at = datetime.datetime.utcnow()
+        db.commit()
+    db.refresh(card)
+    return {"status": "UPDATED", "card": _serialize_edu_card(card)}
+
+
+@app.post("/api/v1/covet/educacion/cards/approve-bulk")
+def aprobar_laminas_en_lote(req: BulkApproveCardsRequest, db: Session = Depends(get_db)):
+    """Permite al doctor aprobar o pausar en 1 clic todas las láminas de su perfil o de una especie."""
+    slug = req.clinica_slug.strip().lower()
+    ensure_starter_edu_cards_for_clinic(db, slug)
+    q = db.query(DoctorEducationalCardDB).filter(
+        DoctorEducationalCardDB.clinica_slug == slug,
+        DoctorEducationalCardDB.activo.is_(True),
+    )
+    if req.especie and req.especie.strip().lower() != "todas":
+        q = q.filter(DoctorEducationalCardDB.especie == req.especie.strip())
+    updated = q.update({"aprobada": req.aprobada, "updated_at": datetime.datetime.utcnow()}, synchronize_session=False)
+    db.commit()
+    return {"status": "UPDATED", "updated_count": updated, "aprobada": req.aprobada}
 
 
 @app.delete("/api/v1/covet/educacion/cards/{card_id}")
@@ -9672,6 +9869,7 @@ def _handle_educational_card_match(
         .filter(
             DoctorEducationalCardDB.clinica_slug == clinica_slug,
             DoctorEducationalCardDB.activo.is_(True),
+            DoctorEducationalCardDB.aprobada.is_(True),
         )
         .all()
     )

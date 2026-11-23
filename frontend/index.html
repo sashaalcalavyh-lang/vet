@@ -1323,26 +1323,38 @@
           </div>
 
           <div class="dashboard-grid" style="margin-bottom: 1.25rem;">
-            <!-- Tarjeta 3: Crear / Subir Lámina Educativa (Opción C: Ambos) -->
+            <!-- Tarjeta 3: Crear / Subir / Aprobar Láminas Educativas (50 Plantillas + Opción C) -->
             <section class="panel-card glass-panel">
               <div class="panel-header">
-                <h2>🖼️ Biblioteca de Láminas Aprobadas</h2>
-                <p>Sube tu propia imagen o créala rápido con texto y tu firma para responder automático por WhatsApp.</p>
+                <h2>🖼️ Biblioteca de Láminas Educativas (50 Pre-cargadas)</h2>
+                <p>Revisa, edita y aprueba las láminas que quieras activar para tus tutores, o sube/crea nuevas con tu firma.</p>
               </div>
               <form id="form-edu-card" class="clean-form" onsubmit="return false;">
-                <div class="form-group">
-                  <label for="edu-card-titulo">Título de la Lámina *</label>
-                  <input type="text" id="edu-card-titulo" required placeholder="Ej: ¿Qué puede comer tu conejo?">
-                </div>
+                <input type="hidden" id="edu-card-edit-id" value="">
                 <div class="form-row">
+                  <div class="form-group">
+                    <label for="edu-card-especie">Especie</label>
+                    <select id="edu-card-especie">
+                      <option value="Perros">🐶 Perros</option>
+                      <option value="Gatos">🐱 Gatos</option>
+                      <option value="Conejos">🐰 Conejos</option>
+                      <option value="Cuyes">🐹 Cuyes / Cobayos</option>
+                      <option value="Erizos">🦔 Erizos de Tierra</option>
+                      <option value="General">🐾 General</option>
+                    </select>
+                  </div>
                   <div class="form-group">
                     <label for="edu-card-categoria">Categoría</label>
                     <input type="text" id="edu-card-categoria" value="Cuidados" placeholder="Nutrición / Post-Vacuna">
                   </div>
-                  <div class="form-group">
-                    <label for="edu-card-keywords">Palabras clave (separadas por coma) *</label>
-                    <input type="text" id="edu-card-keywords" required placeholder="comer conejo, heno, dieta, verdura">
-                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="edu-card-titulo">Título de la Lámina *</label>
+                  <input type="text" id="edu-card-titulo" required placeholder="Ej: ¿Qué puede comer tu conejo?">
+                </div>
+                <div class="form-group">
+                  <label for="edu-card-keywords">Palabras clave (separadas por coma) *</label>
+                  <input type="text" id="edu-card-keywords" required placeholder="comer conejo, heno, dieta, verdura">
                 </div>
                 <div class="form-group">
                   <label for="edu-card-bullets">Puntos clave (1 por línea — para generarla automático con tu firma)</label>
@@ -1352,9 +1364,32 @@
                   <label for="edu-card-file">O sube tu propia imagen lista (PNG/JPG opcional):</label>
                   <input type="file" id="edu-card-file" accept="image/png,image/jpeg,image/webp">
                 </div>
-                <button type="submit" id="btn-save-edu-card" class="btn-submit">💾 Guardar y Aprobar Lámina</button>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                  <button type="submit" id="btn-save-edu-card" class="btn-submit" style="flex:1;">💾 Guardar y Aprobar Lámina</button>
+                  <button type="button" id="btn-cancel-edu-edit" class="btn-outline-small hidden" style="padding:0.55rem 0.9rem;">✕ Cancelar edición</button>
+                </div>
               </form>
-              <div id="edu-cards-gallery" style="margin-top:1rem; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:0.75rem;"></div>
+
+              <div id="edu-filter-bar" style="margin-top:1.1rem; padding-top:0.9rem; border-top:1px solid var(--glass-border, rgba(148,163,184,0.25));">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+                  <span id="edu-cards-stats" style="font-size:0.84rem; font-weight:700;">Cargando biblioteca...</span>
+                  <button type="button" id="btn-approve-visible-edu" class="btn-outline-small"
+                    style="padding:0.35rem 0.7rem; background:rgba(16,185,129,0.12); color:#059669; border-color:rgba(16,185,129,0.4); font-weight:700;">
+                    ✅ Aprobar esta vista
+                  </button>
+                </div>
+                <div id="edu-species-pills" style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+                  <button type="button" class="btn-outline-small edu-filter-btn active" data-edu-species="Todas">Todas</button>
+                  <button type="button" class="btn-outline-small edu-filter-btn" data-edu-species="Perros">🐶 Perros</button>
+                  <button type="button" class="btn-outline-small edu-filter-btn" data-edu-species="Gatos">🐱 Gatos</button>
+                  <button type="button" class="btn-outline-small edu-filter-btn" data-edu-species="Conejos">🐰 Conejos</button>
+                  <button type="button" class="btn-outline-small edu-filter-btn" data-edu-species="Cuyes">🐹 Cuyes</button>
+                  <button type="button" class="btn-outline-small edu-filter-btn" data-edu-species="Erizos">🦔 Erizos</button>
+                  <button type="button" class="btn-outline-small edu-filter-status-btn" data-edu-status="pending">⏳ Pendientes</button>
+                  <button type="button" class="btn-outline-small edu-filter-status-btn" data-edu-status="approved">✅ Aprobadas</button>
+                </div>
+              </div>
+              <div id="edu-cards-gallery" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap:0.75rem;"></div>
             </section>
 
             <!-- Tarjeta 4: Bloqueo Puntual por Paciente (Indicaciones Obligatorias) -->
