@@ -58,29 +58,32 @@
           {
             "type": "Form",
             "name": "ficha_revision_form",
+            "init-values": {
+              "tutor_nombre": "${data.tutor_nombre}",
+              "paciente_nombre": "${data.paciente_nombre}",
+              "especie": "${data.especie}",
+              "motivo_consulta": "${data.motivo_consulta}"
+            },
             "children": [
               {
                 "type": "TextInput",
                 "name": "tutor_nombre",
                 "label": "Nombre del tutor(a)",
                 "input-type": "text",
-                "required": true,
-                "init-value": "${data.tutor_nombre}"
+                "required": true
               },
               {
                 "type": "TextInput",
                 "name": "paciente_nombre",
                 "label": "Nombre de la mascota",
                 "input-type": "text",
-                "required": true,
-                "init-value": "${data.paciente_nombre}"
+                "required": true
               },
               {
                 "type": "Dropdown",
                 "name": "especie",
                 "label": "Especie",
                 "required": true,
-                "init-value": "${data.especie}",
                 "data-source": [
                   { "id": "Canino", "title": "Canino (Perro)" },
                   { "id": "Felino", "title": "Felino (Gato)" },
@@ -93,8 +96,7 @@
                 "type": "TextArea",
                 "name": "motivo_consulta",
                 "label": "Motivo de consulta o síntomas",
-                "required": true,
-                "init-value": "${data.motivo_consulta}"
+                "required": true
               },
               {
                 "type": "Footer",
