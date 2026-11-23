@@ -3193,6 +3193,29 @@ if (btnAdminTestN8n) {
   });
 }
 
+const btnAdminTestEmail = document.getElementById('btn-admin-test-email');
+if (btnAdminTestEmail) {
+  btnAdminTestEmail.addEventListener('click', async () => {
+    const dest = prompt('Ingresa el correo destino para probar envío real con PDF adjunto:', 'sashaalcalavyh@gmail.com');
+    if (!dest) return;
+    logToAdminConsole(`📧 Enviando correo de prueba con PDF adjunto a ${dest.trim()}...`);
+    try {
+      const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/email-test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to_email: dest.trim(), include_pdf: true })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      logToAdminConsole(`📬 Resultado correo $0:\n${JSON.stringify(data, null, 2)}`);
+      showToast(data.sent ? '¡Correo real enviado con PDF adjunto!' : `Modo: ${data.mode} (falta API key Brevo/Resend en .env)`, data.sent ? 'success' : 'warning');
+    } catch (err) {
+      logToAdminConsole(`❌ Error probando correo: ${err.message}`);
+      showToast(`Error probando correo: ${err.message}`, 'error');
+    }
+  });
+}
+
 if (btnAdminExportArsop) {
   btnAdminExportArsop.addEventListener('click', async () => {
     const phoneInput = prompt('Ingresa el número de WhatsApp a exportar (con +569...):', '+56912345678');

@@ -2346,12 +2346,19 @@ def send_covet_email(
 
         if resp.status_code in (200, 201, 202):
             logger.info(f"[CoVet Email SENT via {provider}] to={clean_to} subject={subject!r}")
-            return {"sent": True, "mode": "EMAIL_SENT", "provider": provider, "to": clean_to}
+            return {"sent": True, "mode": "EMAIL_SENT", "provider": provider, "to": clean_to, "from": from_addr}
         logger.warning(f"[CoVet Email ERROR via {provider}] status={resp.status_code} body={resp.text[:300]}")
-        return {"sent": False, "mode": f"HTTP_{resp.status_code}", "provider": provider, "to": clean_to}
+        return {
+            "sent": False,
+            "mode": f"HTTP_{resp.status_code}",
+            "provider": provider,
+            "to": clean_to,
+            "from": from_addr,
+            "detail": resp.text[:250],
+        }
     except Exception as exc:
         logger.error(f"[CoVet Email EXCEPTION via {provider}] {exc}")
-        return {"sent": False, "mode": f"ERROR_{type(exc).__name__}", "provider": provider, "to": clean_to}
+        return {"sent": False, "mode": f"ERROR_{type(exc).__name__}", "provider": provider, "to": clean_to, "detail": str(exc)[:200]}
 
 
 def _send_cita_confirmed_email(
@@ -5147,6 +5154,53 @@ def purgar_auditoria_legal(anios: int = 3, db: Session = Depends(get_db)):
 def reintentar_n8n_manual():
     """Fuerza un ciclo de la cola de reintentos n8n (útil tras restablecer n8n)."""
     return {"status": "OK", "resultado": retry_pending_n8n_dispatches()}
+
+
+class AdminEmailTestRequest(BaseModel):
+    to_email: str = Field(..., min_length=5, max_length=120, example="sashaalcalavyh@gmail.com")
+    include_pdf: bool = Field(default=True)
+
+
+@app.post("/api/v1/covet/admin/email-test", dependencies=[Depends(require_admin)])
+def probar_envio_correo_transaccional(req: AdminEmailTestRequest):
+    """SuperAdmin: envía un correo de prueba con PDF adjunto para verificar Brevo/Resend en vivo."""
+    clean_to = _extract_valid_email(req.to_email)
+    if not clean_to:
+        raise HTTPException(status_code=400, detail="Ingresa un correo destino válido.")
+
+    provider, api_key, from_addr = _get_active_email_provider()
+    attachments = None
+    if req.include_pdf:
+        sample_pdf = (
+            b"%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+            b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+            b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 140] /Contents 4 0 R >>endobj\n"
+            b"4 0 obj<< /Length 44 >>stream\nBT /F1 12 Tf 20 80 Td (CoVet Email Test PDF) Tj ET\nendstream\nendobj\n"
+            b"trailer<< /Root 1 0 R >>\n%%EOF\n"
+        )
+        attachments = [{"filename": "CoVet_Prueba_Receta.pdf", "content_bytes": sample_pdf}]
+
+    res = send_covet_email(
+        to_email=clean_to,
+        subject="🩺 Prueba CoVet — Correo Transaccional $0 + PDF Adjunto",
+        html_body=(
+            "<div style='font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#1e293b;'>"
+            "<h2 style='color:#e91e63;'>✅ CoVet Correo $0 Operativo</h2>"
+            "<p>Este es un envío de verificación en vivo desde tu servidor Hetzner con archivo PDF adjunto.</p>"
+            f"<p><strong>Proveedor activo:</strong> {html.escape(provider or 'sandbox_log')}<br>"
+            f"<strong>Remitente configurado:</strong> {html.escape(from_addr)}</p>"
+            "</div>"
+        ),
+        text_body="Prueba exitosa de correo transaccional CoVet desde Hetzner.",
+        attachments=attachments,
+    )
+    return {
+        "status": "SENT" if res.get("sent") else res.get("mode", "SANDBOX"),
+        "provider_configured": provider or "none",
+        "has_api_key": bool(api_key),
+        "from_address": from_addr,
+        **res,
+    }
 
 
 # =============================================================
