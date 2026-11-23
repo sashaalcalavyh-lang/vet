@@ -27,5 +27,6 @@ Meta solo permite que el bot envíe documentos PDF, láminas y recordatorios aut
 ---
 
 ## 4. Qué hacer con la "Bandeja $0" (cuando pasaron > 24 horas)
-- Si llega la fecha de un recordatorio futuro y el tutor **no ha hablado en más de 24 horas**, CoVet **no gasta dinero ni usa plantillas pagadas**: lo deja listo en **`📅 Agenda & Citas → 🔔 Recordatorios Clínicos & Bandeja $0`**.
-- Solo presiona **`📲 Enviar por mi WhatsApp ($0)`** para abrir tu WhatsApp normal con el texto ya escrito y enviarlo en 1 clic.
+- Si llega la fecha de un recordatorio futuro (vacuna, control **o cita agendada**) y el tutor **no ha hablado en más de 24 horas**, CoVet **no gasta dinero ni usa plantillas pagadas**: lo deja listo en **`📅 Agenda & Citas → 🔔 Recordatorios Clínicos & Bandeja $0`**.
+- Los recordatorios de citas agendadas que sí caigan **dentro de las 24 horas** desde el último mensaje del tutor salen **100% automáticos a costo $0**; todos los que queden fuera de ese rango pasan solos a tu **Bandeja $0**.
+- Revisa tu **Bandeja $0** cada mañana/tarde y presiona **`📲 Enviar por mi WhatsApp ($0)`** para abrir tu WhatsApp normal con el mensaje ya escrito y enviarlo en 1 clic.

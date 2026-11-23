@@ -238,6 +238,74 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
             "✅ ¡Transferencia y Cita Confirmadas!",
         )
 
+    def test_slot_time_and_0_cost_appointment_reminder_auto_vs_bandeja(self):
+        """Slots calculan fecha real Chile y recordatorios >24h pasan a Bandeja $0 (ESPERANDO_MANUAL)."""
+        from unittest.mock import MagicMock
+
+        now_utc = datetime.datetime(2026, 11, 23, 20, 45, 0)  # 17:45 Chile
+        manana_utc = m._compute_slot_appointment_utc("SLOT_WIN_MANANA_10_13", now_utc)
+        self.assertGreater(manana_utc, now_utc + datetime.timedelta(hours=14))
+
+        tutor = m.TutorDB(id=9, nombre="Sasha", telefono="+56958083908", activo_whatsapp=True)
+        pac = m.PacienteDB(id=20, tutor_id=9, nombre="Igor", especie="Canino")
+        cita = m.CitaDB(
+            id=17,
+            paciente_id=20,
+            fecha_hora=manana_utc,
+            motivo="Control sano",
+            modalidad="DOMICILIO",
+            ventana_horaria="🌅 Mañana (10:00-13:00)",
+        )
+
+        added = []
+        db = MagicMock()
+        db.add.side_effect = lambda obj: added.append(obj)
+
+        def fake_query(model):
+            q = MagicMock()
+            if model is m.PacienteDB:
+                q.filter.return_value.first.return_value = pac
+            elif model is m.TutorDB:
+                q.filter.return_value.first.return_value = tutor
+            elif model is m.ClinicalReminderDB:
+                q.filter.return_value.first.return_value = None
+            return q
+
+        db.query.side_effect = fake_query
+
+        rem = m._schedule_cita_reminder_if_due(
+            db=db,
+            cita=cita,
+            clinica_slug="dra-daniela-alcazar",
+            clean_phone="+56958083908",
+            profile_name="Sasha",
+            now_utc=now_utc,
+        )
+        self.assertIsNotNone(rem)
+        self.assertEqual(rem.tipo, "CITA_AGENDADA")
+        self.assertEqual(rem.estado, "PENDIENTE")
+        self.assertEqual(len(added), 1)
+
+        # Fuera de ventana 24h -> pasa a Bandeja $0 (ESPERANDO_MANUAL), sin gastar dinero
+        with (
+            patch.object(m, "_is_within_24h_whatsapp_window", return_value=(False, None)),
+            patch.object(m, "send_whatsapp_cloud_message") as mock_wa_send,
+        ):
+            res_estado = m._dispatch_single_clinical_reminder(db, rem, rem.proximo_envio_utc)
+        self.assertEqual(res_estado, "ESPERANDO_MANUAL")
+        self.assertEqual(rem.delivery_mode, "MANUAL_BANDEJA")
+        mock_wa_send.assert_not_called()
+
+        # Dentro de ventana 24h -> envía automático a costo $0 (AUTO_24H)
+        rem.estado = "PENDIENTE"
+        with (
+            patch.object(m, "_is_within_24h_whatsapp_window", return_value=(True, now_utc)),
+            patch.object(m, "send_whatsapp_cloud_message", return_value={"dispatched_to_meta": True}),
+        ):
+            res_estado_ok = m._dispatch_single_clinical_reminder(db, rem, rem.proximo_envio_utc)
+        self.assertEqual(res_estado_ok, "ENVIADO")
+        self.assertEqual(rem.delivery_mode, "AUTO_24H")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6680,6 +6680,124 @@ def _cita_has_payment_receipt(
     return bool(triaje.get("comprobante_media_id") or triaje.get("comprobante_recibido_at"))
 
 
+def _compute_slot_appointment_utc(action_id: str, now_utc: Optional[datetime.datetime] = None) -> datetime.datetime:
+    """Convierte el bloque horario seleccionado (Chile) en un datetime UTC real para CitaDB.fecha_hora."""
+    base_utc = now_utc or datetime.datetime.utcnow()
+    chile_tz = _get_chile_tz()
+    now_chile = base_utc.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+
+    target_hour, target_min = 10, 0
+    if action_id == "SLOT_WIN_TARDE_15_19":
+        target_hour, target_min = 15, 0
+    elif action_id == "SLOT_WIN_MANANA_10_13":
+        target_hour, target_min = 10, 0
+    elif action_id.startswith("SLOT_EXACT_"):
+        raw_h = action_id.replace("SLOT_EXACT_", "").strip()
+        try:
+            hh, mm = raw_h.split(":", 1)
+            target_hour, target_min = int(hh), int(mm)
+        except Exception:
+            return base_utc + datetime.timedelta(hours=2)
+
+    candidate_chile = now_chile.replace(hour=target_hour, minute=target_min, second=0, microsecond=0)
+    if candidate_chile <= now_chile + datetime.timedelta(minutes=30):
+        candidate_chile = candidate_chile + datetime.timedelta(days=1)
+    return candidate_chile.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _schedule_cita_reminder_if_due(
+    db: Session,
+    cita: Optional[CitaDB],
+    clinica_slug: str,
+    clean_phone: str,
+    profile_name: str,
+    now_utc: datetime.datetime,
+) -> Optional[ClinicalReminderDB]:
+    """
+    Programa automáticamente un recordatorio previo para una cita confirmada:
+    - Al llegar su hora, si el tutor habló en <24h sale automático a costo $0 (`AUTO_24H`).
+    - Si ya pasaron >24h, `_dispatch_single_clinical_reminder` lo mueve a Bandeja $0 (`ESPERANDO_MANUAL`).
+    """
+    if not cita or not cita.fecha_hora:
+        return None
+    cita_utc = cita.fecha_hora
+    if cita_utc.tzinfo is not None:
+        cita_utc = cita_utc.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+    lead = cita_utc - now_utc
+    if lead < datetime.timedelta(minutes=75):
+        return None
+
+    if lead >= datetime.timedelta(hours=26):
+        rem_utc = cita_utc - datetime.timedelta(hours=24)
+    elif lead >= datetime.timedelta(hours=3):
+        chile_tz = _get_chile_tz()
+        cita_chile = cita_utc.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+        morning_chile = cita_chile.replace(hour=8, minute=30, second=0, microsecond=0)
+        morning_utc = morning_chile.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        rem_utc = min(cita_utc - datetime.timedelta(hours=2), morning_utc)
+        if rem_utc <= now_utc + datetime.timedelta(minutes=30):
+            rem_utc = cita_utc - datetime.timedelta(hours=2)
+    else:
+        rem_utc = cita_utc - datetime.timedelta(hours=1)
+
+    if rem_utc <= now_utc + datetime.timedelta(minutes=15):
+        return None
+
+    paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first()
+    tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first() if paciente else None
+    if not tutor and clean_phone:
+        tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    consent_ok = (tutor.activo_whatsapp is not False) if tutor else True
+
+    rem_titulo = f"Recordatorio Cita #{cita.id}: {paciente.nombre if paciente else 'Mascota'}"[:140]
+    existing = (
+        db.query(ClinicalReminderDB)
+        .filter(
+            ClinicalReminderDB.clinica_slug == clinica_slug,
+            ClinicalReminderDB.tutor_telefono == clean_phone,
+            ClinicalReminderDB.titulo == rem_titulo,
+        )
+        .first()
+    )
+    if existing:
+        return existing
+
+    chile_tz = _get_chile_tz()
+    rem_chile = rem_utc.replace(tzinfo=datetime.timezone.utc).astimezone(chile_tz)
+    detalle = (
+        f"Consulta {cita.modalidad or 'DOMICILIO'} ({cita.ventana_horaria or _utc_to_chile_str(cita_utc)}) "
+        f"• Motivo: {(cita.motivo or 'Control clínico')[:90]}"
+    )
+    rem = ClinicalReminderDB(
+        clinica_slug=clinica_slug,
+        tutor_id=tutor.id if tutor else None,
+        paciente_id=paciente.id if paciente else cita.paciente_id,
+        fiche_id=None,
+        tutor_nombre=(tutor.nombre if tutor else profile_name) or "Tutor(a)",
+        tutor_telefono=clean_phone,
+        paciente_nombre=(paciente.nombre if paciente else "Mascota"),
+        especie=(paciente.especie if paciente else "Mascota"),
+        tipo="CITA_AGENDADA",
+        titulo=rem_titulo,
+        detalle_clinico=detalle[:300],
+        es_medicion=False,
+        frecuencia_horas=None,
+        duracion_dias=None,
+        total_dosis=1,
+        dosis_enviadas=0,
+        proximo_envio_utc=rem_utc,
+        hora_chile_objetivo=rem_chile.strftime("%H:%M"),
+        estado="PENDIENTE" if consent_ok else "BLOQUEADO_LEY21719",
+        delivery_mode="AUTO_24H" if consent_ok else "PAUSADO",
+        created_at=now_utc,
+        updated_at=now_utc,
+    )
+    db.add(rem)
+    db.flush()
+    return rem
+
+
 def _finalize_whatsapp_cita_confirmation_and_dispatch(
     db: Session,
     cita: Optional[CitaDB],
@@ -6726,10 +6844,27 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
             },
         )
 
+    scheduled_rem = _schedule_cita_reminder_if_due(
+        db=db,
+        cita=cita,
+        clinica_slug=clinica_slug,
+        clean_phone=clean_phone,
+        profile_name=profile_name,
+        now_utc=ahora,
+    )
     session_row.context_json = dict(ctx)
     session_row.current_step = "MAIN_MENU"
     session_row.updated_at = ahora
     db.commit()
+
+    if scheduled_rem and scheduled_rem.estado == "PENDIENTE":
+        rem_chile = _utc_to_chile_str(scheduled_rem.proximo_envio_utc)
+        rem_line = (
+            f"🔔 Recordatorio programado para el *{rem_chile} hrs* "
+            "(automático a $0 si estás dentro de la ventana de 24h; si pasa el plazo, la doctora te escribirá directo) y tu Receta Médica Oficial al finalizar."
+        )
+    else:
+        rem_line = "🔔 Al finalizar tu atención recibirás tu Receta Médica Oficial aquí mismo en el chat."
 
     return [
         send_whatsapp_cloud_message(
@@ -6748,7 +6883,7 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
                             f"en modalidad *{cita.modalidad if cita else 'DOMICILIO'}* ({cita.ventana_horaria if cita else 'Horario confirmado'}) "
                             f"con *{tenant_cfg['nombre_doctora']}*."
                             f"{gps_note}\n\n"
-                            "🔔 Recibirás en este mismo chat tu recordatorio automático 24h antes y tu Receta Médica Oficial al finalizar la consulta."
+                            f"{rem_line}"
                         )[:1020]
                     },
                     "footer": {
@@ -8504,7 +8639,7 @@ def handle_meta_whatsapp_webhook(
 
                 nueva_cita = CitaDB(
                     paciente_id=paciente.id,
-                    fecha_hora=ahora + datetime.timedelta(hours=2),
+                    fecha_hora=_compute_slot_appointment_utc(action_id, ahora),
                     motivo=motivo,
                     confirmada=False,
                     estado_cita="HOLD_15_MIN",
