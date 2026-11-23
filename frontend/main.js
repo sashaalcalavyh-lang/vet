@@ -2201,6 +2201,15 @@ if (selectCitaContexto) {
   selectCitaContexto.addEventListener('change', updateSelectedCitaContextPreview);
 }
 
+let cachedAgendaCitas = [];
+let cachedAgendaPacientes = [];
+const appointmentsSearchInput = document.getElementById('appointments-search-input');
+if (appointmentsSearchInput) {
+  appointmentsSearchInput.addEventListener('input', () => {
+    renderAppointmentsList(cachedAgendaCitas, cachedAgendaPacientes);
+  });
+}
+
 async function loadAppointmentsData(autoSelectCitaId = null) {
   try {
     const [citasRes, pacientesRes, tutoresRes, ctxRes] = await Promise.all([
@@ -2214,6 +2223,8 @@ async function loadAppointmentsData(autoSelectCitaId = null) {
     const pacientes = pacientesRes && pacientesRes.ok ? await pacientesRes.json() : [];
     const tutores = tutoresRes && tutoresRes.ok ? await tutoresRes.json() : [];
     cachedCitasContexto = ctxRes && ctxRes.ok ? await ctxRes.json() : [];
+    cachedAgendaCitas = Array.isArray(citas) ? [...citas].sort((a, b) => Number(b.id) - Number(a.id)) : [];
+    cachedAgendaPacientes = Array.isArray(pacientes) ? pacientes : [];
 
     if (kpiCitas) kpiCitas.textContent = citas.length;
     if (kpiPacientes) kpiPacientes.textContent = pacientes.length;
@@ -2229,7 +2240,7 @@ async function loadAppointmentsData(autoSelectCitaId = null) {
       kpiOffhours.textContent = confirmedOrNight || citas.length;
     }
 
-    renderAppointmentsList(citas, pacientes);
+    renderAppointmentsList(cachedAgendaCitas, cachedAgendaPacientes);
     populateAppointmentContextSelector(citas, pacientes, autoSelectCitaId);
   } catch (err) {
     console.error('Error cargando citas en agenda:', err);
@@ -2239,27 +2250,47 @@ async function loadAppointmentsData(autoSelectCitaId = null) {
 function renderAppointmentsList(citas, pacientes) {
   if (!appointmentsContainer) return;
 
-  if (!citas || citas.length === 0) {
+  const pacientesMap = new Map();
+  (pacientes || []).forEach(p => pacientesMap.set(p.id, p));
+
+  const queryRaw = (appointmentsSearchInput?.value || '').trim().toLowerCase();
+  const queryClean = queryRaw.replace(/^#/, '');
+  const filteredCitas = (citas || []).filter(cita => {
+    if (!queryClean) return true;
+    const pac = pacientesMap.get(cita.paciente_id);
+    const tutorNombre = (cita.sintomas_triaje && cita.sintomas_triaje.tutor_nombre) || '';
+    const haystack = [
+      String(cita.id || ''),
+      '#' + String(cita.id || ''),
+      pac?.nombre || '',
+      tutorNombre,
+      cita.motivo || '',
+      cita.modalidad || cita.tipo_atencion || '',
+      cita.ventana_horaria || ''
+    ].join(' ').toLowerCase();
+    return haystack.includes(queryRaw) || haystack.includes(queryClean);
+  });
+
+  if (filteredCitas.length === 0) {
     appointmentsContainer.innerHTML = `
       <div class="rare-empty-state" role="status">
         <div class="rare-empty-icon-box">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
         </div>
-        <h4 class="rare-empty-title">Sin citas programadas por ahora</h4>
-        <p class="rare-empty-desc">Cuando un tutor agende una visita a domicilio o telemedicina desde el Triaje IA, o registres un control en el formulario lateral, aparecerá aquí en tiempo real.</p>
-        <button type="button" class="rare-empty-cta" onclick="document.getElementById('cita-tutor-nombre')?.focus()">
-          <span>+ Agendar primera cita manual</span>
-          <span aria-hidden="true">→</span>
-        </button>
+        <h4 class="rare-empty-title">${queryClean ? 'No se encontraron citas con "' + escapeHtml(queryRaw) + '"' : 'Sin citas programadas por ahora'}</h4>
+        <p class="rare-empty-desc">${queryClean ? 'Prueba buscando por otro número de ID (ej: #16) o nombre de mascota.' : 'Cuando un tutor agende una visita a domicilio o telemedicina desde el Triaje IA, o registres un control en el formulario lateral, aparecerá aquí en tiempo real.'}</p>
+        ${queryClean ? '' : `
+          <button type="button" class="rare-empty-cta" onclick="document.getElementById('cita-tutor-nombre')?.focus()">
+            <span>+ Agendar primera cita manual</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        `}
       </div>
     `;
     return;
   }
 
-  const pacientesMap = new Map();
-  pacientes.forEach(p => pacientesMap.set(p.id, p));
-
-  appointmentsContainer.innerHTML = citas.map(cita => {
+  appointmentsContainer.innerHTML = filteredCitas.map(cita => {
     const paciente = pacientesMap.get(cita.paciente_id) || { nombre: 'Paciente #' + cita.paciente_id, especie: 'Canino' };
     const dateFormatted = new Date(cita.fecha_hora).toLocaleString('es-CL', {
       day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
@@ -2269,7 +2300,7 @@ function renderAppointmentsList(citas, pacientes) {
     // Estado de Reserva: HOLD_15_MIN vs CONFIRMED
     const isHold = cita.estado_reserva === 'HOLD_15_MIN' || cita.estado_cita === 'HOLD_15_MIN';
     const statusClass = isHold ? 'hold' : 'confirmed';
-    const statusText = isHold ? '⏳ HOLD 15 MIN' : (cita.pago_estado === 'SIMULATED_PAID' || cita.pago_estado === 'CONFIRMED' ? '✅ PAGADO & CONFIRMADO' : '✓ CONFIRMADA');
+    const statusText = isHold ? '⏳ HOLD 15 MIN' : (cita.pago_estado === 'PAID_GATEWAY' || cita.pago_estado === 'SIMULATED_PAID' || cita.pago_estado === 'CONFIRMED' ? '✅ PAGADO & CONFIRMADO' : '✓ CONFIRMADA');
 
     // Badge de Urgencia Semántica
     const urgency = (cita.nivel_urgencia || 'LOW').toUpperCase();
@@ -2286,6 +2317,13 @@ function renderAppointmentsList(citas, pacientes) {
     const isOffHours = dObj ? (dObj.getHours() >= 20 || dObj.getHours() < 8 || dObj.getDay() === 0 || dObj.getDay() === 6) : false;
     const offHoursBadge = isOffHours
       ? '<span class="cita-status-tag" style="background:#fdf2f8;color:#be185d;border:1px solid rgba(233,30,99,0.25);">🌙 Captura 24/7</span>'
+      : '';
+    const hasReceipt = Boolean(cita.sintomas_triaje && (cita.sintomas_triaje.comprobante_media_id || cita.sintomas_triaje.comprobante_recibido_at));
+    const receiptBtn = hasReceipt
+      ? `<a href="${API_BASE}/api/v1/covet/citas/${cita.id}/comprobante" target="_blank" rel="noopener noreferrer"
+          style="text-decoration:none; padding:0.25rem 0.55rem; border-radius:6px; background:rgba(16,185,129,0.16); color:#047857; font-weight:700; font-size:0.78rem;">
+          📎 Ver Comprobante
+        </a>`
       : '';
     const gpsPin = cita.sintomas_triaje && cita.sintomas_triaje.gps_ubicacion ? cita.sintomas_triaje.gps_ubicacion : null;
     const gpsButtons = gpsPin && gpsPin.latitude !== undefined
@@ -2304,6 +2342,7 @@ function renderAppointmentsList(citas, pacientes) {
     return `
       <div class="appointment-card ${statusClass}">
         <div class="cita-pet" style="display:flex;align-items:center;flex-wrap:wrap;gap:0.4rem;">
+          <span class="cita-status-tag" style="background:rgba(99,102,241,0.14);color:#4338ca;font-weight:800;">Cita #${cita.id}</span>
           <span>${emoji}</span>
           <strong style="font-size:1.02rem;">${escapeHtml(paciente.nombre)}</strong>
           <small style="color:var(--text-dim);font-weight:700;">[${modalidad}]</small>
@@ -2315,6 +2354,7 @@ function renderAppointmentsList(citas, pacientes) {
         <div class="cita-time" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;font-size:0.82rem;color:var(--text-dim);">
           <span>📅 ${dateFormatted} ${ventana} • Arancel: $${Number(cita.monto_pago || cita.monto_clp || 25000).toLocaleString('es-CL')} CLP</span>
           <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+            ${receiptBtn}
             ${gpsButtons}
             <button type="button" class="btn-cita-reminder-24h" data-remind-cita-id="${cita.id}">
               🔔 Recordatorio 24h (WhatsApp)

@@ -1157,6 +1157,12 @@ class CitaOut(BaseModel):
     pago_estado: Optional[str] = "PENDING"
     pago_metodo: Optional[str] = None
     ventana_horaria: Optional[str] = None
+    estado_reserva: Optional[str] = None
+    modalidad: Optional[str] = None
+    monto_clp: Optional[int] = None
+    clinica_slug: Optional[str] = None
+    nivel_urgencia: Optional[str] = None
+    sintomas_triaje: Optional[Dict[str, Any]] = None
     created_at: datetime.datetime
     class Config:
         from_attributes = True
@@ -2401,7 +2407,36 @@ def crear_cita(cita: CitaCreate, db: Session = Depends(get_db)):
 
 @app.get("/api/citas", response_model=List[CitaOut])
 def listar_citas(db: Session = Depends(get_db)):
-    return db.query(CitaDB).order_by(CitaDB.fecha_hora.asc()).all()
+    return db.query(CitaDB).order_by(CitaDB.id.desc()).all()
+
+
+@app.get("/api/v1/covet/citas/{cita_id}/comprobante")
+def ver_comprobante_cita(cita_id: int, db: Session = Depends(get_db)):
+    """Descarga y sirve el comprobante de transferencia adjuntado en WhatsApp para una cita."""
+    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
+    if not cita:
+        raise HTTPException(status_code=404, detail="Cita no encontrada.")
+    triaje = cita.sintomas_triaje if isinstance(cita.sintomas_triaje, dict) else {}
+    media_id = str(triaje.get("comprobante_media_id") or "").strip()
+    if not media_id:
+        raise HTTPException(status_code=404, detail="Esta cita aún no tiene comprobante adjunto.")
+    _, token = _get_active_whatsapp_credentials()
+    if not token:
+        raise HTTPException(status_code=503, detail="Token de WhatsApp no configurado para descargar media.")
+    meta_info_url = f"https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{media_id}"
+    with httpx.Client(timeout=15.0) as client:
+        info_resp = client.get(meta_info_url, headers={"Authorization": f"Bearer {token}"})
+        if info_resp.status_code != 200:
+            raise HTTPException(status_code=502, detail="No se pudo obtener URL del comprobante desde Meta.")
+        info_json = info_resp.json() or {}
+        dl_url = str(info_json.get("url") or "").strip()
+        mime_type = str(info_json.get("mime_type") or triaje.get("comprobante_mime") or "image/jpeg")
+        if not dl_url:
+            raise HTTPException(status_code=404, detail="URL de comprobante no disponible.")
+        file_resp = client.get(dl_url, headers={"Authorization": f"Bearer {token}"})
+        if file_resp.status_code != 200:
+            raise HTTPException(status_code=502, detail="Error descargando comprobante desde Meta.")
+        return Response(content=file_resp.content, media_type=mime_type, headers={"Cache-Control": "private, max-age=300"})
 
 
 class CollabAdmisionRequest(BaseModel):
@@ -6633,6 +6668,18 @@ def build_wa_species_list_message(
     }
 
 
+def _cita_has_payment_receipt(
+    cita: Optional[CitaDB],
+    session_ctx: Optional[Dict[str, Any]],
+    cita_id_val: Optional[int],
+) -> bool:
+    """Verifica si el tutor ya adjuntó imagen o PDF de comprobante para esta cita."""
+    if session_ctx and cita_id_val and session_ctx.get("receipt_received_for_cita_id") == cita_id_val:
+        return True
+    triaje = cita.sintomas_triaje if (cita is not None and isinstance(cita.sintomas_triaje, dict)) else {}
+    return bool(triaje.get("comprobante_media_id") or triaje.get("comprobante_recibido_at"))
+
+
 def build_wa_schedule_list_message(
     slots_data: Dict[str, Any],
     modalidad: str,
@@ -7047,11 +7094,16 @@ def handle_meta_whatsapp_webhook(
             user_text = ""
             action_id = ""
             is_receipt_media = False
+            receipt_media_id = ""
+            receipt_mime = ""
 
             if msg_type == "text":
                 user_text = (msg.get("text", {}).get("body") or "").strip()
             elif msg_type in ("image", "document"):
                 is_receipt_media = True
+                media_obj = msg.get(msg_type) or {}
+                receipt_media_id = str(media_obj.get("id") or "").strip()
+                receipt_mime = str(media_obj.get("mime_type") or ("application/pdf" if msg_type == "document" else "image/jpeg")).strip()
                 user_text = "[Comprobante de transferencia adjunto]"
             elif msg_type == "location":
                 loc_obj = msg.get("location") or {}
@@ -7713,8 +7765,126 @@ def handle_meta_whatsapp_webhook(
                 cita_id_str = action_id.replace("PAY_CONFIRM_CITA_", "") if action_id.startswith("PAY_CONFIRM_CITA_") else ""
                 cita_id_val = int(cita_id_str) if cita_id_str.isdigit() else ctx.get("active_cita_id")
                 cita = db.query(CitaDB).filter(CitaDB.id == cita_id_val).first() if cita_id_val else None
+                effective_cita_id = cita.id if cita else cita_id_val
 
-                metodo_confirmado = "COMPROBANTE_FOTO_WHATSAPP" if is_receipt_media else "TRANSFERENCIA_CONFIRMADA_WHATSAPP"
+                if is_receipt_media:
+                    if cita:
+                        triaje_data = dict(cita.sintomas_triaje) if isinstance(cita.sintomas_triaje, dict) else {}
+                        triaje_data["comprobante_media_id"] = receipt_media_id
+                        triaje_data["comprobante_mime"] = receipt_mime
+                        triaje_data["comprobante_recibido_at"] = ahora.isoformat()
+                        cita.sintomas_triaje = triaje_data
+                        db.commit()
+                        db.refresh(cita)
+                    ctx["receipt_received_for_cita_id"] = effective_cita_id
+                    # Si envió el comprobante primero (sin haber tocado aún ✅ Ya transferí), pedirle tocar ✅ Ya transferí
+                    if ctx.get("awaiting_receipt_for_cita_id") != effective_cita_id:
+                        session_row.context_json = dict(ctx)
+                        session_row.current_step = "AWAITING_INCHAT_PAYMENT"
+                        session_row.updated_at = ahora
+                        db.commit()
+                        outbound_dispatches.append(
+                            send_whatsapp_cloud_message(
+                                raw_from,
+                                {
+                                    "type": "interactive",
+                                    "interactive": {
+                                        "type": "button",
+                                        "header": {
+                                            "type": "text",
+                                            "text": f"📎 Comprobante Recibido (Cita #{effective_cita_id or ''})"
+                                        },
+                                        "body": {
+                                            "text": (
+                                                f"Recibimos tu comprobante de transferencia para la *Cita #{effective_cita_id or ''}*.\n\n"
+                                                "Ahora toca *✅ Ya transferí* abajo para confirmar tu reserva:"
+                                            )
+                                        },
+                                        "footer": {
+                                            "text": "Paso final para confirmar tu cupo"
+                                        },
+                                        "action": {
+                                            "buttons": [
+                                                {
+                                                    "type": "reply",
+                                                    "reply": {
+                                                        "id": f"PAY_CONFIRM_CITA_{effective_cita_id or ''}",
+                                                        "title": "✅ Ya transferí"
+                                                    }
+                                                },
+                                                {
+                                                    "type": "reply",
+                                                    "reply": {
+                                                        "id": "BTN_MENU_PRINCIPAL",
+                                                        "title": "⬅️ Menú Principal"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                tenant_cfg=tenant_cfg,
+                                incoming_phone_number_id=incoming_phone_id,
+                            )
+                        )
+                        continue
+
+                has_receipt = _cita_has_payment_receipt(cita, ctx, effective_cita_id)
+                if action_id.startswith("PAY_CONFIRM_CITA_") and not has_receipt:
+                    ctx["awaiting_receipt_for_cita_id"] = effective_cita_id
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "AWAITING_INCHAT_PAYMENT"
+                    session_row.updated_at = ahora
+                    db.commit()
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "interactive",
+                                "interactive": {
+                                    "type": "button",
+                                    "header": {
+                                        "type": "text",
+                                        "text": f"📎 Falta el Comprobante (Cita #{effective_cita_id or ''})"
+                                    },
+                                    "body": {
+                                        "text": (
+                                            f"Para confirmar tu *Cita #{effective_cita_id or ''}*, primero *envía la foto o PDF del comprobante de transferencia* aquí mismo en el chat.\n\n"
+                                            "Una vez que envíes el comprobante, toca nuevamente *✅ Ya transferí*:"
+                                        )
+                                    },
+                                    "footer": {
+                                        "text": "Tu cupo sigue reservado • Falta comprobante"
+                                    },
+                                    "action": {
+                                        "buttons": [
+                                            {
+                                                "type": "reply",
+                                                "reply": {
+                                                    "id": f"PAY_CONFIRM_CITA_{effective_cita_id or ''}",
+                                                    "title": "✅ Ya transferí"
+                                                }
+                                            },
+                                            {
+                                                "type": "reply",
+                                                "reply": {
+                                                    "id": "BTN_MENU_PRINCIPAL",
+                                                    "title": "⬅️ Menú Principal"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            },
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    continue
+
+                metodo_confirmado = "COMPROBANTE_FOTO_WHATSAPP" if has_receipt else "TRANSFERENCIA_CONFIRMADA_WHATSAPP"
+                ctx.pop("awaiting_receipt_for_cita_id", None)
+                ctx.pop("receipt_received_for_cita_id", None)
 
                 if cita:
                     cita.estado_reserva = "CONFIRMED"
@@ -7741,6 +7911,7 @@ def handle_meta_whatsapp_webhook(
                         }
                     )
 
+                session_row.context_json = dict(ctx)
                 session_row.current_step = "MAIN_MENU"
                 session_row.updated_at = ahora
                 db.commit()
@@ -8294,7 +8465,7 @@ def handle_meta_whatsapp_webhook(
                                         f"• *Modalidad:* {modalidad} ({slot_label})\n"
                                         f"• *Monto a transferir:* {format_clp(monto_clp)} CLP\n\n"
                                         f"{bank_block}\n\n"
-                                        "Realiza la transferencia y toca *✅ Ya transferí* (o envía la foto del comprobante aquí mismo en el chat):"
+                                        "Realiza la transferencia, envía el comprobante aquí mismo en el chat y toca *✅ Ya transferí*:"
                                     )[:1020]
                                 },
                                 "footer": {

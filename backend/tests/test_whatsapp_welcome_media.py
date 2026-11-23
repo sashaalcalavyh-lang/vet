@@ -163,6 +163,19 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
         self.assertLessEqual(len(sanitized["interactive"]["footer"]["text"]), 60)
         self.assertLessEqual(len(sanitized["interactive"]["header"]["text"]), 60)
 
+    def test_payment_receipt_helper_detects_session_or_cita_media(self):
+        """Solo confirma transferencia cuando existe comprobante en sesión o en CitaDB."""
+        cita_empty = m.CitaDB(id=16, paciente_id=1, motivo="Control", sintomas_triaje={})
+        self.assertFalse(m._cita_has_payment_receipt(cita_empty, {}, 16))
+        self.assertTrue(m._cita_has_payment_receipt(cita_empty, {"receipt_received_for_cita_id": 16}, 16))
+        cita_with_media = m.CitaDB(
+            id=16,
+            paciente_id=1,
+            motivo="Control",
+            sintomas_triaje={"comprobante_media_id": "meta_img_123"},
+        )
+        self.assertTrue(m._cita_has_payment_receipt(cita_with_media, {}, 16))
+
 
 if __name__ == "__main__":
     unittest.main()
