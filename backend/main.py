@@ -6287,6 +6287,262 @@ def build_wa_care_guide_card_interactive(
     }
 
 
+_TRIAGE_QUICK_REASONS: Dict[str, Tuple[str, str]] = {
+    "TRIAGE_MOT_CONTROL": (
+        "Control sano o chequeo general preventivo",
+        "Control sano / Chequeo",
+    ),
+    "TRIAGE_MOT_VACUNA": (
+        "Vacunación o desparasitación preventiva",
+        "Vacunas / Desparasitación",
+    ),
+    "TRIAGE_MOT_DIGESTIVO": (
+        "Presenta vómitos, diarrea o dejó de comer",
+        "Vómito, diarrea o inapetencia",
+    ),
+    "TRIAGE_MOT_PIEL": (
+        "Molestia en piel, oídos, ojos o alergia",
+        "Piel, oídos u ojos",
+    ),
+    "TRIAGE_MOT_DOLOR": (
+        "Presenta dolor agudo, golpe, herida o decaimiento urgente",
+        "Dolor o urgencia clínica",
+    ),
+}
+
+
+def build_wa_triage_pet_selector_message(
+    pets: List[PacienteDB],
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Construye el selector rápido de mascota (botones si hay <=2 registradas, lista si hay >=3)
+    para agendar sin obligar al tutor a escribir todo desde cero.
+    """
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    doc_name = t["nombre_doctora"]
+    if len(pets) <= 2:
+        buttons = [
+            {
+                "type": "reply",
+                "reply": {
+                    "id": f"TRIAGE_PET_{p.id}",
+                    "title": f"🐾 {p.nombre}"[:20],
+                },
+            }
+            for p in pets
+        ]
+        buttons.append(
+            {
+                "type": "reply",
+                "reply": {"id": "TRIAGE_PET_NEW", "title": "➕ Otra mascota"},
+            }
+        )
+        return {
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "header": {"type": "text", "text": "🩺 Paso 1 de 3 • Tu Mascota"},
+                "body": {
+                    "text": (
+                        f"¿Para cuál mascota quieres agendar con *{doc_name}*?\n\n"
+                        "Toca un botón o escribe directo qué necesita _(ej: \"Salem está con vómitos\")_:"
+                    )[:1020]
+                },
+                "footer": {"text": "Agendamiento rápido • 3 toques"},
+                "action": {"buttons": buttons},
+            },
+        }
+
+    rows = [
+        {
+            "id": f"TRIAGE_PET_{p.id}",
+            "title": f"🐾 {p.nombre}"[:24],
+            "description": f"Especie: {p.especie or 'Mascota'}"[:72],
+        }
+        for p in pets[:8]
+    ]
+    rows.append(
+        {
+            "id": "TRIAGE_PET_NEW",
+            "title": "➕ Otra mascota",
+            "description": "Registrar o agendar para una mascota nueva",
+        }
+    )
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "list",
+            "header": {"type": "text", "text": "🩺 Paso 1 de 3 • Tu Mascota"},
+            "body": {
+                "text": (
+                    f"Selecciona la mascota que atenderá *{doc_name}* "
+                    "(o escríbenos directo el motivo de consulta):"
+                )[:1020]
+            },
+            "footer": {"text": "Agendamiento rápido • CoVet"},
+            "action": {
+                "button": "Elegir Mascota",
+                "sections": [{"title": "Tus Mascotas", "rows": rows}],
+            },
+        },
+    }
+
+
+def build_wa_triage_reason_list_message(
+    pet_name: str,
+    especie: str,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Lista interactiva rápida para elegir el motivo de consulta sin tener que redactar."""
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "list",
+            "header": {"type": "text", "text": f"🩺 Motivo • {pet_name[:18]}"},
+            "body": {
+                "text": (
+                    f"Perfecto, agendaremos para *{pet_name}* ({especie}) con *{t['nombre_doctora']}*.\n\n"
+                    "Toca *📋 Elegir motivo* o escribe brevemente qué síntomas presenta:"
+                )[:1020]
+            },
+            "footer": {"text": "Paso final antes de elegir horario"},
+            "action": {
+                "button": "📋 Elegir motivo",
+                "sections": [
+                    {
+                        "title": "Consultas Frecuentes",
+                        "rows": [
+                            {
+                                "id": "TRIAGE_MOT_CONTROL",
+                                "title": "🩺 Control / Chequeo",
+                                "description": "Revisión general o seguimiento médico",
+                            },
+                            {
+                                "id": "TRIAGE_MOT_VACUNA",
+                                "title": "💉 Vacuna / Desparasit.",
+                                "description": "Calendario preventivo al día",
+                            },
+                        ],
+                    },
+                    {
+                        "title": "Síntomas o Urgencia",
+                        "rows": [
+                            {
+                                "id": "TRIAGE_MOT_DIGESTIVO",
+                                "title": "🤢 Vómito / Diarrea",
+                                "description": "Malestar digestivo o dejó de comer",
+                            },
+                            {
+                                "id": "TRIAGE_MOT_PIEL",
+                                "title": "🐾 Piel / Oídos / Ojos",
+                                "description": "Alergia, picazón, secreción o herida",
+                            },
+                            {
+                                "id": "TRIAGE_MOT_DOLOR",
+                                "title": "🚨 Dolor / Urgencia",
+                                "description": "Decaimiento fuerte, golpe o dificultad",
+                            },
+                            {
+                                "id": "TRIAGE_MOT_OTRO",
+                                "title": "✍️ Escribir otro motivo",
+                                "description": "Cuéntame con tus palabras qué necesita",
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+
+
+def _dispatch_triage_evaluation_and_modality(
+    db: Session,
+    raw_from: str,
+    clinica_slug: str,
+    triage_text: str,
+    session_row: WhatsAppSessionDB,
+    ctx: Dict[str, Any],
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+    ahora: datetime.datetime,
+    forced_especie: Optional[str] = None,
+    forced_motivo: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Ejecuta triaje IA/protocolo y envía la elección Domicilio vs Telemedicina."""
+    ai_eval = evaluate_whatsapp_triage_ai_sync(triage_text, tenant_cfg)
+    pid = ai_eval["first_aid_protocol_id"]
+    protocol = FIRST_AID_PROTOCOLS.get(pid, FIRST_AID_PROTOCOLS["PREVENTIVO_RUTINA"])
+    indicaciones_str = "\n".join(f"• {ind}" for ind in (protocol.get("indicaciones") or [])[:2])
+    prohibicion_str = (protocol.get("prohibiciones") or ["No automedicar sin indicación veterinaria."])[0]
+
+    final_especie = forced_especie or ai_eval["especie_detectada"]
+    final_motivo = forced_motivo or ai_eval["motivo_resumido"]
+    pet_label = ctx.get("triage_paciente")
+
+    ctx["triage_symptom_text"] = triage_text
+    ctx["triage_urgency"] = ai_eval["urgency_level"]
+    ctx["triage_especie"] = final_especie
+    ctx["triage_motivo"] = final_motivo
+    ctx["triage_protocol_id"] = pid
+    session_row.context_json = dict(ctx)
+    session_row.current_step = "AWAITING_MODALITY_CHOICE"
+    session_row.updated_at = ahora
+    db.commit()
+
+    p_dom = format_clp(tenant_cfg["precio_domicilio_clp"])
+    p_tel = format_clp(tenant_cfg["precio_telemedicina_clp"])
+    patient_line = f"• *Paciente:* {pet_label} ({final_especie})\n" if pet_label else f"• *Especie detectada:* {final_especie}\n"
+
+    body_triage = (
+        f"🩺 *Resultado de Recepción 24/7 ({tenant_cfg['nombre_doctora']})*\n"
+        f"{patient_line}"
+        f"• *Motivo:* {final_motivo}\n"
+        f"• *Prioridad:* {ai_eval['urgency_level']}\n\n"
+        f"📋 *Primeros Auxilios Pre-Aprobados ({protocol['titulo']}):*\n"
+        f"{indicaciones_str}\n\n"
+        f"🚫 *Importante:* {prohibicion_str}\n\n"
+        f"🛡️ _Regla Clínica: Este asistente clasifica prioridad y agenda tu hora. El diagnóstico definitivo es exclusivo de {tenant_cfg['nombre_doctora']}._\n\n"
+        "¿En qué modalidad prefieres agendar tu consulta?"
+    )
+
+    dispatches = [
+        send_whatsapp_cloud_message(
+            raw_from,
+            {
+                "type": "interactive",
+                "interactive": {
+                    "type": "button",
+                    "body": {"text": body_triage[:1020]},
+                    "footer": {"text": "Elige modalidad sin salir de WhatsApp"},
+                    "action": {
+                        "buttons": [
+                            {"type": "reply", "reply": {"id": "MOD_DOMICILIO", "title": f"🏠 Domicilio {p_dom}"[:20]}},
+                            {"type": "reply", "reply": {"id": "MOD_TELEMEDICINA", "title": f"💻 Telemed. {p_tel}"[:20]}},
+                            {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}}
+                        ]
+                    }
+                }
+            },
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_id,
+        )
+    ]
+    if ai_eval.get("urgency_level") == "HIGH":
+        emergency_pin = _get_tenant_location_pin(db, clinica_slug, kind="emergency")
+        if emergency_pin:
+            dispatches.append(
+                send_whatsapp_cloud_message(
+                    raw_from,
+                    build_wa_location_pin_message(emergency_pin),
+                    tenant_cfg=tenant_cfg,
+                    incoming_phone_number_id=incoming_phone_id,
+                )
+            )
+    return dispatches
+
+
 def build_wa_species_list_message(
     prefix_id: str,
     pet_name: str,
@@ -7493,10 +7749,63 @@ def handle_meta_whatsapp_webhook(
             # FLUJO D: TRIAJE IA + AGENDAMIENTO (DOMICILIO VS TELEMEDICINA) + DATOS DE TRANSFERENCIA
             # =========================================================
             if action_id == "BTN_TRIAJE_CITA":
-                session_row.current_step = "AWAITING_TRIAGE_SYMPTOMS"
+                ctx.pop("triage_paciente_id", None)
+                ctx.pop("triage_paciente", None)
+                ctx.pop("triage_especie", None)
+                tutor_ref = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                pets = (
+                    db.query(PacienteDB)
+                    .filter(PacienteDB.tutor_id == tutor_ref.id)
+                    .order_by(PacienteDB.id.desc())
+                    .all()
+                    if tutor_ref
+                    else []
+                )
+                if pets:
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "AWAITING_TRIAGE_PET_CHOICE"
+                    session_row.updated_at = ahora
+                    db.commit()
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            build_wa_triage_pet_selector_message(pets, tenant_cfg),
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                else:
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "AWAITING_TRIAGE_PET_NAME"
+                    session_row.updated_at = ahora
+                    db.commit()
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        f"🩺 *Agendar Consulta (Paso 1 de 3) — {tenant_cfg['nombre_doctora']}*\n\n"
+                                        "¿Cómo se llama tu mascota?\n\n"
+                                        "_(O si prefieres, cuéntame todo directo en un mensaje, ej: \"Copito, conejo, dejó de comer\")_"
+                                    )
+                                },
+                            },
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                continue
+
+            if action_id == "TRIAGE_PET_NEW":
+                ctx.pop("triage_paciente_id", None)
+                ctx.pop("triage_paciente", None)
+                ctx.pop("triage_especie", None)
+                session_row.context_json = dict(ctx)
+                session_row.current_step = "AWAITING_TRIAGE_PET_NAME"
                 session_row.updated_at = ahora
                 db.commit()
-                especies_txt = ", ".join(tenant_cfg["especies_habilitadas"])
                 outbound_dispatches.append(
                     send_whatsapp_cloud_message(
                         raw_from,
@@ -7504,19 +7813,139 @@ def handle_meta_whatsapp_webhook(
                             "type": "text",
                             "text": {
                                 "body": (
-                                    f"🩺 *Asistente de Triaje y Agendamiento 24/7 — {tenant_cfg['nombre_doctora']}*\n\n"
-                                    f"Cuéntame en un mensaje el *nombre de tu mascota*, qué *especie* es ({especies_txt}) y *qué síntomas presenta o qué consulta necesitas*.\n\n"
-                                    "_(Ejemplo: Mi mascota dejó de comer hoy y necesito visita a domicilio o telemedicina)_"
+                                    "🐾 *Nueva mascota — Paso 1 de 3*\n\n"
+                                    "Escribe el *nombre* de tu mascota:"
                                 )
-                            }
+                            },
                         },
                         tenant_cfg=tenant_cfg,
-                        incoming_phone_number_id=incoming_phone_id
+                        incoming_phone_number_id=incoming_phone_id,
                     )
                 )
                 continue
 
-            if step == "AWAITING_TRIAGE_SYMPTOMS" or action_id == "FLOW_TRIAGE_SUBMITTED" or (step != "AWAITING_SUB_PET_NAME" and user_text and not action_id):
+            if action_id.startswith("TRIAGE_PET_"):
+                pet_id_str = action_id.replace("TRIAGE_PET_", "")
+                tutor_ref = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                pet_obj = (
+                    db.query(PacienteDB)
+                    .filter(PacienteDB.id == int(pet_id_str), PacienteDB.tutor_id == tutor_ref.id)
+                    .first()
+                    if pet_id_str.isdigit() and tutor_ref
+                    else None
+                )
+                pet_name = pet_obj.nombre if pet_obj else (user_text.replace("🐾", "").strip() or "Mascota")
+                especie_sel = (pet_obj.especie if pet_obj and pet_obj.especie else "Canino")
+                if pet_obj:
+                    ctx["triage_paciente_id"] = pet_obj.id
+                ctx["triage_paciente"] = pet_name
+                ctx["triage_especie"] = especie_sel
+                session_row.context_json = dict(ctx)
+                session_row.current_step = "AWAITING_TRIAGE_SYMPTOMS"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        build_wa_triage_reason_list_message(pet_name, especie_sel, tenant_cfg),
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            if step == "AWAITING_TRIAGE_PET_NAME" and user_text and not action_id:
+                looks_like_full_sentence = (
+                    len(user_text.split()) >= 4
+                    or "," in user_text
+                    or any(w in lower_text for w in ("vomit", "diarre", "sangr", "dolor", "no come", "vacun", "conejo", "gato", "perro", "cuy", "erizo"))
+                )
+                if not looks_like_full_sentence:
+                    pet_name = user_text.strip()[:50] or "Mascota"
+                    ctx.pop("triage_paciente_id", None)
+                    ctx["triage_paciente"] = pet_name
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "AWAITING_TRIAGE_SPECIES"
+                    session_row.updated_at = ahora
+                    db.commit()
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            build_wa_species_list_message("TRIAGE_ESP", pet_name, tenant_cfg),
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    continue
+
+            if action_id.startswith("TRIAGE_ESP_"):
+                especie_sel = action_id.replace("TRIAGE_ESP_", "").strip() or "Canino"
+                pet_name = ctx.get("triage_paciente", "tu mascota")
+                ctx["triage_especie"] = especie_sel
+                session_row.context_json = dict(ctx)
+                session_row.current_step = "AWAITING_TRIAGE_SYMPTOMS"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        build_wa_triage_reason_list_message(pet_name, especie_sel, tenant_cfg),
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            if action_id == "TRIAGE_MOT_OTRO":
+                pet_name = ctx.get("triage_paciente", "tu mascota")
+                session_row.current_step = "AWAITING_TRIAGE_SYMPTOMS"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        {
+                            "type": "text",
+                            "text": {
+                                "body": (
+                                    f"✍️ Cuéntame brevemente qué síntomas presenta *{pet_name}* "
+                                    "o qué tipo de consulta necesitas:"
+                                )
+                            },
+                        },
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
+                continue
+
+            if action_id in _TRIAGE_QUICK_REASONS:
+                symptom_phrase, motivo_label = _TRIAGE_QUICK_REASONS[action_id]
+                pet_name = ctx.get("triage_paciente", "Mascota")
+                especie_sel = ctx.get("triage_especie")
+                triage_prompt = f"{pet_name} ({especie_sel or 'Mascota'}): {symptom_phrase}"
+                outbound_dispatches.extend(
+                    _dispatch_triage_evaluation_and_modality(
+                        db=db,
+                        raw_from=raw_from,
+                        clinica_slug=clinica_slug,
+                        triage_text=triage_prompt,
+                        session_row=session_row,
+                        ctx=ctx,
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_id=incoming_phone_id,
+                        ahora=ahora,
+                        forced_especie=especie_sel,
+                        forced_motivo=motivo_label,
+                    )
+                )
+                continue
+
+            if (
+                step in ("AWAITING_TRIAGE_SYMPTOMS", "AWAITING_TRIAGE_PET_NAME", "AWAITING_TRIAGE_PET_CHOICE", "AWAITING_TRIAGE_SPECIES")
+                or action_id == "FLOW_TRIAGE_SUBMITTED"
+                or (step != "AWAITING_SUB_PET_NAME" and user_text and not action_id)
+            ):
                 # Detectar si el texto describe un síntoma clínico o es una consulta general de negocio / conversación
                 symptom_keywords = [
                     "respira", "ahog", "asfix", "cianosis", "azul", "atropell", "golpe", "sangr", "herid",
@@ -7524,7 +7953,7 @@ def handle_meta_whatsapp_webhook(
                     "dolor", "renguea", "cojea", "ojo", "tos", "fiebre", "decaída", "decaído", "mal", "enfermo",
                     "enferma", "pata", "bulto", "alergia", "comezón", "picaz", "rasca", "pulga", "garrapata"
                 ]
-                has_symptom_signal = any(k in lower_text for k in symptom_keywords) or step == "AWAITING_TRIAGE_SYMPTOMS"
+                has_symptom_signal = any(k in lower_text for k in symptom_keywords) or step in ("AWAITING_TRIAGE_SYMPTOMS", "AWAITING_TRIAGE_PET_NAME")
 
                 if not has_symptom_signal:
                     # FLUJO CONVERSACIONAL CON MEMORIA MULTI-TURNO Y CORTE ANTI-DESPERDICIO DE MENSAJES
@@ -7636,70 +8065,22 @@ def handle_meta_whatsapp_webhook(
                     )
                     continue
 
-                ai_eval = evaluate_whatsapp_triage_ai_sync(user_text, tenant_cfg)
-                pid = ai_eval["first_aid_protocol_id"]
-                protocol = FIRST_AID_PROTOCOLS.get(pid, FIRST_AID_PROTOCOLS["PREVENTIVO_RUTINA"])
-                indicaciones_str = "\n".join(f"• {ind}" for ind in (protocol.get("indicaciones") or [])[:2])
-                prohibicion_str = (protocol.get("prohibiciones") or ["No automedicar sin indicación veterinaria."])[0]
-
-                ctx["triage_symptom_text"] = user_text
-                ctx["triage_urgency"] = ai_eval["urgency_level"]
-                ctx["triage_especie"] = ai_eval["especie_detectada"]
-                ctx["triage_motivo"] = ai_eval["motivo_resumido"]
-                ctx["triage_protocol_id"] = pid
-                session_row.context_json = ctx
-                session_row.current_step = "AWAITING_MODALITY_CHOICE"
-                session_row.updated_at = ahora
-                db.commit()
-
-                p_dom = format_clp(tenant_cfg["precio_domicilio_clp"])
-                p_tel = format_clp(tenant_cfg["precio_telemedicina_clp"])
-
-                body_triage = (
-                    f"🩺 *Resultado de Recepción 24/7 ({tenant_cfg['nombre_doctora']})*\n"
-                    f"• *Especie detectada:* {ai_eval['especie_detectada']}\n"
-                    f"• *Motivo:* {ai_eval['motivo_resumido']}\n"
-                    f"• *Prioridad:* {ai_eval['urgency_level']}\n\n"
-                    f"📋 *Primeros Auxilios Pre-Aprobados ({protocol['titulo']}):*\n"
-                    f"{indicaciones_str}\n\n"
-                    f"🚫 *Importante:* {prohibicion_str}\n\n"
-                    f"🛡️ _Regla Clínica: Este asistente clasifica prioridad y agenda tu hora. El diagnóstico definitivo es exclusivo de {tenant_cfg['nombre_doctora']}._\n\n"
-                    "¿En qué modalidad prefieres agendar tu consulta?"
-                )
-
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        {
-                            "type": "interactive",
-                            "interactive": {
-                                "type": "button",
-                                "body": {"text": body_triage[:1020]},
-                                "footer": {"text": "Elige modalidad sin salir de WhatsApp"},
-                                "action": {
-                                    "buttons": [
-                                        {"type": "reply", "reply": {"id": "MOD_DOMICILIO", "title": f"🏠 Domicilio {p_dom}"[:20]}},
-                                        {"type": "reply", "reply": {"id": "MOD_TELEMEDICINA", "title": f"💻 Telemed. {p_tel}"[:20]}},
-                                        {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}}
-                                    ]
-                                }
-                            }
-                        },
+                forced_esp = ctx.get("triage_especie") if step == "AWAITING_TRIAGE_SYMPTOMS" else None
+                triage_input = f"{ctx['triage_paciente']} ({forced_esp or 'Mascota'}): {user_text}" if (step == "AWAITING_TRIAGE_SYMPTOMS" and ctx.get("triage_paciente")) else user_text
+                outbound_dispatches.extend(
+                    _dispatch_triage_evaluation_and_modality(
+                        db=db,
+                        raw_from=raw_from,
+                        clinica_slug=clinica_slug,
+                        triage_text=triage_input,
+                        session_row=session_row,
+                        ctx=ctx,
                         tenant_cfg=tenant_cfg,
-                        incoming_phone_number_id=incoming_phone_id
+                        incoming_phone_id=incoming_phone_id,
+                        ahora=ahora,
+                        forced_especie=forced_esp,
                     )
                 )
-                if ai_eval.get("urgency_level") == "HIGH":
-                    emergency_pin = _get_tenant_location_pin(db, clinica_slug, kind="emergency")
-                    if emergency_pin:
-                        outbound_dispatches.append(
-                            send_whatsapp_cloud_message(
-                                raw_from,
-                                build_wa_location_pin_message(emergency_pin),
-                                tenant_cfg=tenant_cfg,
-                                incoming_phone_number_id=incoming_phone_id,
-                            )
-                        )
                 continue
 
             if action_id in ("MOD_DOMICILIO", "MOD_TELEMEDICINA"):
@@ -7784,7 +8165,33 @@ def handle_meta_whatsapp_webhook(
                     db.add(tutor)
                     db.flush()
 
-                paciente = db.query(PacienteDB).filter(PacienteDB.tutor_id == tutor.id).first()
+                selected_pet_id = ctx.get("triage_paciente_id")
+                selected_pet_name = (ctx.get("triage_paciente") or "").strip()
+                paciente = None
+                if selected_pet_id:
+                    paciente = (
+                        db.query(PacienteDB)
+                        .filter(PacienteDB.id == int(selected_pet_id), PacienteDB.tutor_id == tutor.id)
+                        .first()
+                    )
+                if not paciente and selected_pet_name:
+                    paciente = (
+                        db.query(PacienteDB)
+                        .filter(PacienteDB.tutor_id == tutor.id, PacienteDB.nombre.ilike(selected_pet_name))
+                        .first()
+                    )
+                if not paciente and selected_pet_name:
+                    paciente = PacienteDB(
+                        tutor_id=tutor.id,
+                        nombre=selected_pet_name[:80],
+                        especie=especie,
+                        raza="Mestizo",
+                        peso_kg=0.0,
+                    )
+                    db.add(paciente)
+                    db.flush()
+                if not paciente:
+                    paciente = db.query(PacienteDB).filter(PacienteDB.tutor_id == tutor.id).first()
                 if not paciente:
                     paciente = PacienteDB(
                         tutor_id=tutor.id,

@@ -129,6 +129,31 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
         self.assertNotIn("pid:banner:dra-daniela-alcazar:abc", m._WA_MEDIA_CACHE)
         self.assertTrue(dispatches[0]["dispatched_to_meta"])
 
+    def test_triage_guided_pet_and_reason_builders_respect_wa_limits(self):
+        """Los selectores paso a paso de Agendar/Triaje cumplen los límites de caracteres de Meta."""
+        t = m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+        p1 = m.PacienteDB(id=17, tutor_id=9, nombre="Salem", especie="Felino")
+        p2 = m.PacienteDB(id=7, tutor_id=9, nombre="NombreSuperLargoDeMascota", especie="Canino")
+
+        msg_2 = m.build_wa_triage_pet_selector_message([p1, p2], t)
+        self.assertEqual(msg_2["interactive"]["type"], "button")
+        buttons = msg_2["interactive"]["action"]["buttons"]
+        self.assertEqual(len(buttons), 3)
+        for b in buttons:
+            self.assertLessEqual(len(b["reply"]["title"]), 20)
+
+        p3 = m.PacienteDB(id=18, tutor_id=9, nombre="Copito", especie="Conejo")
+        msg_3 = m.build_wa_triage_pet_selector_message([p1, p2, p3], t)
+        self.assertEqual(msg_3["interactive"]["type"], "list")
+
+        reasons_msg = m.build_wa_triage_reason_list_message("Copito", "Conejo", t)
+        self.assertEqual(reasons_msg["interactive"]["type"], "list")
+        for sec in reasons_msg["interactive"]["action"]["sections"]:
+            self.assertLessEqual(len(sec["title"]), 24)
+            for row in sec["rows"]:
+                self.assertLessEqual(len(row["title"]), 24)
+                self.assertLessEqual(len(row["description"]), 72)
+
 
 if __name__ == "__main__":
     unittest.main()
