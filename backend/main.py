@@ -16,13 +16,15 @@ import socket
 import threading
 import json
 import gzip
+import base64
 import subprocess
 import asyncio
+from pathlib import Path
 from urllib.parse import urlparse
 from typing import List, Optional, Any, Dict, Union, Tuple
 from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, UploadFile, File, Form, Header, Request, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, HTMLResponse, StreamingResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, HTMLResponse, StreamingResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import httpx
@@ -283,6 +285,8 @@ class ClinicaMarcaDB(Base):
     color_primario = Column(String(7), default="#0D9488")
     color_secundario = Column(String(7), default="#0F766E")
     logo_url = Column(Text, nullable=True)
+    flow_banner_base64 = Column(Text, nullable=True)
+    flow_banner_url = Column(Text, nullable=True)
     whatsapp_contacto = Column(String(20), nullable=True)
     mensaje_bienvenida = Column(String(200), nullable=True)
     plan = Column(String(30), default="PRO_WHITE_LABEL")
@@ -402,6 +406,8 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS n8n_intentos INTEGER DEFAULT 0;"))
             conn.execute(text("ALTER TABLE medical_fiches ADD COLUMN IF NOT EXISTS n8n_ultimo_intento TIMESTAMP;"))
             conn.execute(text("ALTER TABLE citas ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60);"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_base64 TEXT;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_url TEXT;"))
 
             # Tabla aislada de auditoría ARCO (Defensa legal con HMAC)
             conn.execute(text("""
@@ -554,12 +560,56 @@ def run_safe_migrations(engine_instance):
     except Exception as e:
         logger.error(f"Error en run_safe_migrations: {e}")
 
+BANNERS_DIR = Path(__file__).resolve().parent / "assets" / "banners"
+PUBLIC_API_BASE_URL = os.getenv("PUBLIC_API_BASE_URL", "https://vet-api.142.132.233.38.sslip.io").rstrip("/")
+
+
+def _clean_flow_base64(raw: Optional[str]) -> str:
+    """Normaliza una cadena Base64 eliminando prefijos Data URI para WhatsApp Flows."""
+    if not raw:
+        return ""
+    cleaned = raw.strip()
+    if "," in cleaned and cleaned.lower().startswith("data:image/"):
+        cleaned = cleaned.split(",", 1)[1].strip()
+    return cleaned
+
+
+def _load_banner_base64(filename: str) -> str:
+    """Carga una cadena Base64 pura de banner desde backend/assets/banners."""
+    path = BANNERS_DIR / filename
+    if not path.exists():
+        return ""
+    try:
+        return _clean_flow_base64(path.read_text(encoding="ascii"))
+    except Exception as exc:
+        logger.warning(f"[FlowBanner] No se pudo leer {filename}: {exc}")
+        return ""
+
+
+def get_tenant_flow_banner(clinica_slug: Optional[str], db: Optional[Session] = None) -> str:
+    """Obtiene el Base64 limpio del banner de WhatsApp Flow desde PostgreSQL o fallback local."""
+    slug = (clinica_slug or "").strip().lower()
+    if db is not None and slug:
+        marca = db.query(ClinicaMarcaDB).filter(
+            ClinicaMarcaDB.slug == slug,
+            ClinicaMarcaDB.activo.is_(True),
+        ).first()
+        if marca and marca.flow_banner_base64:
+            return _clean_flow_base64(marca.flow_banner_base64)
+
+    if slug in ("dra-daniela-alcazar", "daniela-alcazar", "daniela"):
+        return _load_banner_base64("daniela_flow_banner.b64")
+    return _load_banner_base64("covet_default_flow_banner.b64")
+
+
 def seed_dra_daniela_alcazar() -> None:
-    """Siembra de forma idempotente la marca blanca y DPA de la Dra. Daniela Alcázar (#E91E63)."""
+    """Siembra de forma idempotente la marca blanca, banner WhatsApp Flow y DPA de la Dra. Daniela Alcázar (#E91E63)."""
     db = SessionLocal()
     try:
         ahora = datetime.datetime.utcnow()
+        daniela_banner_b64 = _load_banner_base64("daniela_flow_banner.b64")
         for slug_val in ("dra-daniela-alcazar", "daniela-alcazar"):
+            daniela_banner_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/banners/{slug_val}.png"
             marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug_val).first()
             if not marca:
                 marca = ClinicaMarcaDB(
@@ -571,6 +621,8 @@ def seed_dra_daniela_alcazar() -> None:
                     color_primario="#E91E63",
                     color_secundario="#C2185B",
                     logo_url="https://vet.142.132.233.38.sslip.io/favicon.svg",
+                    flow_banner_base64=daniela_banner_b64 or None,
+                    flow_banner_url=daniela_banner_url,
                     whatsapp_contacto="+56994128890",
                     mensaje_bienvenida="Medicina veterinaria preventiva, telemedicina y urgencia en la tranquilidad de tu hogar. Caninos, Felinos, Conejos, Cuy y Erizos.",
                     plan="PRO_WHITE_LABEL",
@@ -587,6 +639,10 @@ def seed_dra_daniela_alcazar() -> None:
                 marca.color_secundario = "#C2185B"
                 marca.nombre_fantasia = "Dra. Daniela Alcázar - Atención Veterinaria a Domicilio y Telemedicina"
                 marca.mensaje_bienvenida = "Medicina veterinaria preventiva, telemedicina y urgencia en la tranquilidad de tu hogar. Caninos, Felinos, Conejos, Cuy y Erizos."
+                if daniela_banner_b64 and not marca.flow_banner_base64:
+                    marca.flow_banner_base64 = daniela_banner_b64
+                if not marca.flow_banner_url:
+                    marca.flow_banner_url = daniela_banner_url
                 marca.activo = True
                 marca.dpa_aceptado = True
 
@@ -3535,6 +3591,8 @@ class BrandingUpsert(BaseModel):
     color_primario: str = Field("#0D9488", pattern=HEX_COLOR_PATTERN)
     color_secundario: str = Field("#0F766E", pattern=HEX_COLOR_PATTERN)
     logo_url: Optional[str] = Field(None, max_length=500, pattern=r"^https://")
+    flow_banner_base64: Optional[str] = Field(None, max_length=450000)
+    flow_banner_url: Optional[str] = Field(None, max_length=500, pattern=r"^https://")
     whatsapp_contacto: Optional[str] = Field(None, max_length=20)
     mensaje_bienvenida: Optional[str] = Field(None, max_length=200)
     plan: str = Field("PRO_WHITE_LABEL", max_length=30)
@@ -3553,6 +3611,8 @@ def _branding_public(m: ClinicaMarcaDB) -> Dict[str, Any]:
         "color_primario": m.color_primario,
         "color_secundario": m.color_secundario,
         "logo_url": m.logo_url,
+        "flow_banner_url": m.flow_banner_url,
+        "has_flow_banner": bool(m.flow_banner_base64),
         "whatsapp_contacto": m.whatsapp_contacto,
         "mensaje_bienvenida": m.mensaje_bienvenida,
         "dpa_vigente": bool(m.dpa_aceptado),
@@ -3600,7 +3660,11 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
 
     datos = req.model_dump()
     dpa_aceptado = datos.pop("dpa_aceptado")
+    if datos.get("flow_banner_base64") is not None:
+        datos["flow_banner_base64"] = _clean_flow_base64(datos["flow_banner_base64"]) or None
     for campo, valor in datos.items():
+        if campo in ("flow_banner_base64", "flow_banner_url") and valor is None:
+            continue
         setattr(marca, campo, valor)
 
     if dpa_aceptado and not marca.dpa_aceptado:
@@ -4919,6 +4983,8 @@ class WhatsAppTenantConfigRequest(BaseModel):
     banco_tipo_cuenta: Optional[str] = Field(default=None)
     banco_numero_cuenta: Optional[str] = Field(default=None)
     banco_email: Optional[str] = Field(default=None)
+    flow_banner_base64: Optional[str] = Field(default=None, max_length=450000)
+    flow_banner_url: Optional[str] = Field(default=None, max_length=500)
 
 
 def resolve_whatsapp_vet_tenant(
@@ -5452,10 +5518,10 @@ def list_whatsapp_vet_tenants():
 
 
 @app.post("/api/v1/covet/whatsapp/tenants/configure", dependencies=[Depends(require_admin)])
-def configure_whatsapp_vet_tenant(req: WhatsAppTenantConfigRequest):
+def configure_whatsapp_vet_tenant(req: WhatsAppTenantConfigRequest, db: Session = Depends(get_db)):
     """
     Permite crear o actualizar en caliente los datos de una veterinaria piloto o cliente SaaS
-    (su phone_number_id de Meta, tarifas, especies, comunas y cuenta bancaria para transferencias).
+    (su phone_number_id de Meta, tarifas, especies, comunas, banner WhatsApp Flow y cuenta bancaria).
     """
     slug = req.clinica_slug.strip().lower()
     base_cfg = WHATSAPP_VET_TENANTS.get(slug, dict(WHATSAPP_VET_TENANTS["vet-piloto-2"]))
@@ -5506,6 +5572,28 @@ def configure_whatsapp_vet_tenant(req: WhatsAppTenantConfigRequest):
     if req.banco_email is not None:
         bank["email"] = req.banco_email.strip()
     base_cfg["datos_transferencia"] = bank
+
+    if req.flow_banner_base64 is not None or req.flow_banner_url is not None:
+        ahora = datetime.datetime.utcnow()
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
+        if not marca:
+            marca = ClinicaMarcaDB(
+                slug=slug,
+                nombre_fantasia=base_cfg.get("nombre_doctora", slug),
+                activo=True,
+                created_at=ahora,
+                updated_at=ahora,
+            )
+            db.add(marca)
+        if req.flow_banner_base64 is not None:
+            clean_b64 = _clean_flow_base64(req.flow_banner_base64)
+            marca.flow_banner_base64 = clean_b64 or None
+            base_cfg["has_flow_banner"] = bool(clean_b64)
+        if req.flow_banner_url is not None:
+            marca.flow_banner_url = req.flow_banner_url.strip() or None
+            base_cfg["flow_banner_url"] = marca.flow_banner_url
+        marca.updated_at = ahora
+        db.commit()
 
     WHATSAPP_VET_TENANTS[slug] = base_cfg
     return {"status": "UPDATED", "clinica_slug": slug, "tenant": _sanitize_tenant_view(base_cfg)}
@@ -6164,22 +6252,57 @@ def handle_meta_whatsapp_webhook(
                 continue
 
             if action_id in ("MOD_DOMICILIO", "MOD_TELEMEDICINA"):
-                modalidad = "TELEMEDICINA" if action_id == "MOD_TELEMEDICINA" else "DOMICILIO"
-                ctx["triage_modalidad"] = modalidad
-                session_row.context_json = ctx
-                session_row.current_step = "AWAITING_SLOT_SELECTION"
-                session_row.updated_at = ahora
-                db.commit()
+                try:
+                    modalidad = "TELEMEDICINA" if action_id == "MOD_TELEMEDICINA" else "DOMICILIO"
+                    ctx["triage_modalidad"] = modalidad
+                    session_row.context_json = ctx
+                    session_row.current_step = "AWAITING_SLOT_SELECTION"
+                    session_row.updated_at = ahora
+                    db.commit()
 
-                slots = calculate_hybrid_slots(db, ctx.get("triage_urgency", "LOW"))
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        build_wa_schedule_list_message(slots, modalidad, tenant_cfg),
-                        tenant_cfg=tenant_cfg,
-                        incoming_phone_number_id=incoming_phone_id
+                    slots = calculate_hybrid_slots(db, ctx.get("triage_urgency", "LOW"))
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            build_wa_schedule_list_message(slots, modalidad, tenant_cfg),
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id
+                        )
                     )
-                )
+                except Exception as exc:
+                    logger.error(f"[WhatsApp Webhook] Error en selección de modalidad {action_id}: {exc}", exc_info=True)
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
+                    session_row.context_json = ctx
+                    session_row.current_step = "MAIN_MENU"
+                    session_row.updated_at = ahora
+                    try:
+                        db.commit()
+                    except Exception:
+                        pass
+                    p_dom = format_clp(tenant_cfg.get("precio_domicilio_clp", 25000))
+                    p_tel = format_clp(tenant_cfg.get("precio_telemedicina_clp", 15000))
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        f"🤖 Hubo un problema al cargar los horarios de {modalidad}.\n\n"
+                                        f"Inténtalo de nuevo o elige otra opción:\n\n"
+                                        f"• *Domicilio:* {p_dom} CLP\n"
+                                        f"• *Telemedicina:* {p_tel} CLP\n\n"
+                                        "Si persiste el error, escribe *hablar con doctora* para contactar directamente."
+                                    )
+                                }
+                            },
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id
+                        )
+                    )
                 continue
 
             if action_id.startswith("SLOT_"):
@@ -6323,6 +6446,188 @@ def handle_meta_whatsapp_webhook(
         "messages_processed": len(outbound_dispatches),
         "dispatches": outbound_dispatches
     }
+
+
+# =============================================================
+# 17. WHATSAPP FLOWS — BRANDING DINÁMICO MULTI-VETERINARIA
+# =============================================================
+
+COVET_FLOW_JSON_PATH = Path(__file__).resolve().parent / "covet_flow.json"
+
+
+def _resolve_flow_tenant_slug(decrypted_body: Dict[str, Any]) -> str:
+    """Determina el clinica_slug a partir de flow_token, data.clinica_slug o phone_number_id."""
+    data = decrypted_body.get("data") if isinstance(decrypted_body.get("data"), dict) else {}
+    explicit_slug = (data.get("clinica_slug") or "").strip().lower()
+    if explicit_slug:
+        return explicit_slug
+
+    flow_token = str(decrypted_body.get("flow_token") or "").strip().lower()
+    if flow_token:
+        if flow_token.startswith("tenant:"):
+            return flow_token.split(":", 1)[1].split(":", 1)[0].strip()
+        if "daniela" in flow_token:
+            return "dra-daniela-alcazar"
+        for slug in WHATSAPP_VET_TENANTS:
+            if slug in flow_token:
+                return slug
+
+    phone_id = str(data.get("phone_number_id") or "").strip()
+    if phone_id:
+        for slug, cfg in WHATSAPP_VET_TENANTS.items():
+            if cfg.get("phone_number_id") == phone_id:
+                return slug
+
+    return "covet-default"
+
+
+def _decrypt_flow_payload(body: Dict[str, Any]) -> Tuple[Dict[str, Any], bytes, bytes]:
+    """Descifra una solicitud encriptada de WhatsApp Flows (RSA-OAEP SHA-256 + AES-128-GCM)."""
+    private_pem = os.getenv("WHATSAPP_FLOW_PRIVATE_KEY", "").replace("\\n", "\n").strip()
+    passphrase_raw = os.getenv("WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE", "")
+    if not private_pem:
+        raise HTTPException(status_code=503, detail="WHATSAPP_FLOW_PRIVATE_KEY no configurada en el servidor.")
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    private_key = serialization.load_pem_private_key(
+        private_pem.encode("utf-8"),
+        password=passphrase_raw.encode("utf-8") if passphrase_raw else None,
+    )
+    encrypted_aes_key = base64.b64decode(body["encrypted_aes_key"])
+    aes_key = private_key.decrypt(
+        encrypted_aes_key,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None,
+        ),
+    )
+    iv = base64.b64decode(body["initial_vector"])
+    encrypted_flow_data = base64.b64decode(body["encrypted_flow_data"])
+    decrypted_bytes = AESGCM(aes_key).decrypt(iv, encrypted_flow_data, None)
+    return json.loads(decrypted_bytes.decode("utf-8")), aes_key, iv
+
+
+def _encrypt_flow_payload(response_obj: Dict[str, Any], aes_key: bytes, iv: bytes) -> str:
+    """Cifra la respuesta de WhatsApp Flows invirtiendo los bits del IV original."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    flipped_iv = bytes(b ^ 0xFF for b in iv)
+    plaintext = json.dumps(response_obj, ensure_ascii=False).encode("utf-8")
+    ciphertext = AESGCM(aes_key).encrypt(flipped_iv, plaintext, None)
+    return base64.b64encode(ciphertext).decode("ascii")
+
+
+def _build_flow_screen_response(flow_body: Dict[str, Any], db: Session) -> Dict[str, Any]:
+    """Construye la pantalla siguiente e inyecta el banner Base64 del tenant correspondiente."""
+    action = str(flow_body.get("action") or "").strip()
+    screen = str(flow_body.get("screen") or "").strip()
+    data = flow_body.get("data") if isinstance(flow_body.get("data"), dict) else {}
+
+    if action == "ping":
+        return {"data": {"status": "active"}}
+
+    if data.get("error"):
+        logger.warning(f"[WhatsApp Flow] Error reportado por cliente Meta: {data.get('error')}")
+        return {"data": {"acknowledged": True}}
+
+    slug = _resolve_flow_tenant_slug(flow_body)
+    banner_b64 = get_tenant_flow_banner(slug, db=db)
+
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(slug, {})
+    nombre_clinica = (
+        (marca.nombre_fantasia if marca else None)
+        or tenant_cfg.get("nombre_doctora")
+        or "CoVet • Clínica Veterinaria"
+    )
+
+    if action == "INIT" or (action == "BACK" and screen == "CONFIRMACION_ENVIO"):
+        return {
+            "screen": "FICHA_REVISION",
+            "data": {
+                "banner_image": banner_b64,
+                "nombre_clinica": nombre_clinica,
+                "tutor_nombre": str(data.get("tutor_nombre") or ""),
+                "paciente_nombre": str(data.get("paciente_nombre") or ""),
+                "especie": str(data.get("especie") or "Canino"),
+                "motivo_consulta": str(data.get("motivo_consulta") or ""),
+            },
+        }
+
+    if action == "data_exchange" and screen == "FICHA_REVISION":
+        paciente = str(data.get("paciente_nombre") or "tu mascota").strip()
+        tutor = str(data.get("tutor_nombre") or "Tutor(a)").strip()
+        especie = str(data.get("especie") or "Mascota").strip()
+        motivo = str(data.get("motivo_consulta") or "Consulta clínica").strip()
+        return {
+            "screen": "CONFIRMACION_ENVIO",
+            "data": {
+                "banner_image": banner_b64,
+                "nombre_clinica": nombre_clinica,
+                "resumen_confirmacion": (
+                    f"{tutor}, confirmamos la recepción de la ficha clínica de {paciente} ({especie}) "
+                    f"por: {motivo}."
+                ),
+            },
+        }
+
+    return {"data": {"acknowledged": True}}
+
+
+@app.get("/api/v1/covet/whatsapp/banners/{slug}.png")
+def get_public_whatsapp_flow_banner_png(slug: str, db: Session = Depends(get_db)):
+    """Sirve el banner PNG optimizado desde la base de datos o el repositorio estático."""
+    banner_b64 = get_tenant_flow_banner(slug, db=db)
+    if not banner_b64:
+        raise HTTPException(status_code=404, detail="Banner no encontrado.")
+    try:
+        png_bytes = base64.b64decode(banner_b64)
+    except Exception:
+        raise HTTPException(status_code=500, detail="Banner Base64 inválido.")
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/api/v1/whatsapp/flow-json")
+def get_covet_whatsapp_flow_json():
+    """Devuelve el esquema JSON oficial de WhatsApp Flows (covet_flow.json)."""
+    if not COVET_FLOW_JSON_PATH.exists():
+        raise HTTPException(status_code=404, detail="covet_flow.json no encontrado.")
+    return json.loads(COVET_FLOW_JSON_PATH.read_text(encoding="utf-8"))
+
+
+@app.post("/api/v1/whatsapp/flow-webhook")
+@app.post("/api/v1/covet/whatsapp/flow-webhook")
+def handle_whatsapp_flow_webhook(payload: Dict[str, Any], db: Session = Depends(get_db)):
+    """
+    Endpoint oficial de intercambio de datos para WhatsApp Flows (data_exchange / INIT / ping).
+    Inyecta dinámicamente `${data.banner_image}` desde PostgreSQL según la veterinaria activa.
+    """
+    is_encrypted = all(
+        k in payload for k in ("encrypted_aes_key", "encrypted_flow_data", "initial_vector")
+    )
+    if is_encrypted:
+        try:
+            decrypted_body, aes_key, iv = _decrypt_flow_payload(payload)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error(f"[WhatsApp Flow] Error descifrando payload: {exc}")
+            return Response(status_code=421)
+
+        response_obj = _build_flow_screen_response(decrypted_body, db=db)
+        encrypted_b64 = _encrypt_flow_payload(response_obj, aes_key, iv)
+        return PlainTextResponse(content=encrypted_b64, status_code=200)
+
+    return _build_flow_screen_response(payload, db=db)
+
 
 
 

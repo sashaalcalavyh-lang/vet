@@ -1,0 +1,173 @@
+{
+  "version": "6.0",
+  "data_api_version": "3.0",
+  "routing_model": {
+    "FICHA_REVISION": [
+      "CONFIRMACION_ENVIO"
+    ],
+    "CONFIRMACION_ENVIO": []
+  },
+  "screens": [
+    {
+      "id": "FICHA_REVISION",
+      "title": "Revisión de Ficha Clínica",
+      "data": {
+        "banner_image": {
+          "type": "string",
+          "__example__": ""
+        },
+        "nombre_clinica": {
+          "type": "string",
+          "__example__": "Dra. Daniela Alcázar"
+        },
+        "tutor_nombre": {
+          "type": "string",
+          "__example__": "Sasha Alcalá"
+        },
+        "paciente_nombre": {
+          "type": "string",
+          "__example__": "Salem"
+        },
+        "especie": {
+          "type": "string",
+          "__example__": "Felino"
+        },
+        "motivo_consulta": {
+          "type": "string",
+          "__example__": "Control preventivo y vacunas"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Image",
+            "src": "${data.banner_image}",
+            "scale-type": "contain",
+            "aspect-ratio": 3.33,
+            "alt-text": "Banner de identidad visual veterinaria"
+          },
+          {
+            "type": "TextHeading",
+            "text": "${data.nombre_clinica}"
+          },
+          {
+            "type": "TextBody",
+            "text": "Revisa y confirma los datos clínicos antes de enviar tu solicitud:"
+          },
+          {
+            "type": "Form",
+            "name": "ficha_revision_form",
+            "children": [
+              {
+                "type": "TextInput",
+                "name": "tutor_nombre",
+                "label": "Nombre del tutor(a)",
+                "input-type": "text",
+                "required": true,
+                "init-value": "${data.tutor_nombre}"
+              },
+              {
+                "type": "TextInput",
+                "name": "paciente_nombre",
+                "label": "Nombre de la mascota",
+                "input-type": "text",
+                "required": true,
+                "init-value": "${data.paciente_nombre}"
+              },
+              {
+                "type": "Dropdown",
+                "name": "especie",
+                "label": "Especie",
+                "required": true,
+                "init-value": "${data.especie}",
+                "data-source": [
+                  { "id": "Canino", "title": "Canino (Perro)" },
+                  { "id": "Felino", "title": "Felino (Gato)" },
+                  { "id": "Conejo", "title": "Conejo" },
+                  { "id": "Cuy", "title": "Cuy / Cobaya" },
+                  { "id": "Erizo", "title": "Erizo de tierra" }
+                ]
+              },
+              {
+                "type": "TextArea",
+                "name": "motivo_consulta",
+                "label": "Motivo de consulta o síntomas",
+                "required": true,
+                "init-value": "${data.motivo_consulta}"
+              },
+              {
+                "type": "Footer",
+                "label": "Continuar y Confirmar",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "tutor_nombre": "${form.tutor_nombre}",
+                    "paciente_nombre": "${form.paciente_nombre}",
+                    "especie": "${form.especie}",
+                    "motivo_consulta": "${form.motivo_consulta}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "CONFIRMACION_ENVIO",
+      "title": "Confirmación de Envío",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "banner_image": {
+          "type": "string",
+          "__example__": ""
+        },
+        "nombre_clinica": {
+          "type": "string",
+          "__example__": "Dra. Daniela Alcázar"
+        },
+        "resumen_confirmacion": {
+          "type": "string",
+          "__example__": "Tu ficha clínica fue enviada correctamente."
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Image",
+            "src": "${data.banner_image}",
+            "scale-type": "contain",
+            "aspect-ratio": 3.33,
+            "alt-text": "Banner de confirmación veterinaria"
+          },
+          {
+            "type": "TextHeading",
+            "text": "✅ Ficha Clínica Lista"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.resumen_confirmacion}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Atención clínica gestionada por ${data.nombre_clinica} • CoVet."
+          },
+          {
+            "type": "Footer",
+            "label": "Finalizar",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "status": "CONFIRMED",
+                "nombre_clinica": "${data.nombre_clinica}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

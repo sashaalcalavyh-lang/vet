@@ -40,8 +40,11 @@ Para garantizar velocidad y modularidad en el desarrollo bajo Vibe Coding, el pr
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, SQLAlchemy / SQLModel con SQLite (local) o PostgreSQL (producción Coolify).
 - **Frontend:** PWA moderna con Vite + TypeScript / Vanilla modular con diseño accesible, rápido y limpio.
 - **Notificaciones & Mensajería:** WhatsApp API (Webhooks asíncronos), templates aprobados y flujos en n8n opcionales.
-- **Infraestructura & Despliegue:**
-  - Servidor: VPS Hetzner Cloud (`142.132.233.38`).
+- **Infraestructura & Despliegue (Acceso Directo SSH 100% Activo):**
+  - Servidor: VPS Hetzner Cloud (`142.132.233.38`) — **Tienes acceso SSH directo y sin contraseña desde esta terminal con `ssh root@142.132.233.38`**.
+  - Ruta en el servidor Hetzner: `/opt/vet/` (`.env`, `docker-compose.yml`, contenedores `vet-backend` y `vet-postgres`) y estáticos frontend en `/var/www/covet/`.
+  - Script de despliegue directo: `/home/ashasasha/vet/deploy_webhook.sh`.
+  - Nunca le digas a Sasha que no tienes acceso a Hetzner: ejecuta tú mismo los comandos por `ssh root@142.132.233.38`.
   - Orquestador PaaS: **Coolify** con Dockerfile autónomo y red `coolify`.
   - Dominio & SSL: Subdominios autogestionados mediante Caddy / Coolify Traefik con Let's Encrypt TLS.
   - CI/CD: Git Webhook automático (`push` a rama `main` despliega automáticamente).
