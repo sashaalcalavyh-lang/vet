@@ -5637,6 +5637,10 @@ def handle_meta_whatsapp_webhook(
 
     entries = payload.get("entry") or []
     for entry in entries:
+        waba_id_in_entry = str(entry.get("id") or "").strip()
+        if waba_id_in_entry:
+            os.environ.setdefault("WHATSAPP_DETECTED_WABA_ID", waba_id_in_entry)
+            logger.info(f"[WhatsApp Cloud API] Webhook recibido para WABA ID: {waba_id_in_entry}")
         for change in entry.get("changes") or []:
             value = change.get("value") or {}
             metadata = value.get("metadata") or {}
@@ -5746,6 +5750,80 @@ def handle_meta_whatsapp_webhook(
                         build_wa_main_menu_interactive(profile_name, active_tenant),
                         tenant_cfg=active_tenant,
                         incoming_phone_number_id=incoming_phone_id
+                    )
+                )
+                continue
+
+            if lower_text.startswith("/flow"):
+                parts_flow = lower_text.split()
+                arg_flow = parts_flow[1] if len(parts_flow) > 1 else ""
+                if arg_flow in ("daniela", "dra-daniela-alcazar", "1"):
+                    ctx["dev_tenant_override"] = "dra-daniela-alcazar"
+                elif arg_flow in ("vet2", "piloto2", "vet-piloto-2", "2", "default", "covet"):
+                    ctx["dev_tenant_override"] = "vet-piloto-2"
+                session_row.context_json = ctx
+                session_row.updated_at = ahora
+                db.commit()
+
+                active_tenant = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
+                active_slug = active_tenant["clinica_slug"]
+                flow_id = os.getenv("WHATSAPP_FLOW_ID_TRIAGE", WHATSAPP_FLOW_ID_TRIAGE).strip()
+                if not flow_id:
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        "⚠️ *WhatsApp Flow aún no vinculado (`WHATSAPP_FLOW_ID_TRIAGE`).*\n"
+                                        f"WABA ID detectado en este servidor: `{os.getenv('WHATSAPP_DETECTED_WABA_ID', 'no_detectado')}`"
+                                    )
+                                },
+                            },
+                            tenant_cfg=active_tenant,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    continue
+
+                flow_mode = os.getenv("WHATSAPP_FLOW_MODE", "draft").strip().lower()
+                flow_params: Dict[str, Any] = {
+                    "flow_message_version": "3",
+                    "flow_id": flow_id,
+                    "flow_token": f"tenant:{active_slug}:{uuid.uuid4().hex[:8]}",
+                    "flow_cta": "Abrir Ficha Clínica",
+                    "flow_action": "data_exchange",
+                }
+                if flow_mode == "draft":
+                    flow_params["mode"] = "draft"
+
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        {
+                            "type": "interactive",
+                            "interactive": {
+                                "type": "flow",
+                                "header": {
+                                    "type": "text",
+                                    "text": f"🐾 {active_tenant['nombre_doctora']}"[:60],
+                                },
+                                "body": {
+                                    "text": (
+                                        f"Abre tu *Ficha Clínica* personalizada de *{active_tenant['nombre_doctora']}* "
+                                        "para revisar el banner y completar los datos:"
+                                    )
+                                },
+                                "footer": {"text": "WhatsApp Flow Dinámico • CoVet"},
+                                "action": {
+                                    "name": "flow",
+                                    "parameters": flow_params,
+                                },
+                            },
+                        },
+                        tenant_cfg=active_tenant,
+                        incoming_phone_number_id=incoming_phone_id,
                     )
                 )
                 continue

@@ -37,6 +37,9 @@ services:
       - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-1502091672977050}
       - WHATSAPP_ACCESS_TOKEN=${WHATSAPP_ACCESS_TOKEN:-}
       - WHATSAPP_TOKEN=${WHATSAPP_TOKEN:-}
+      - WHATSAPP_FLOW_ID_TRIAGE=${WHATSAPP_FLOW_ID_TRIAGE:-}
+      - WHATSAPP_FLOW_PRIVATE_KEY=${WHATSAPP_FLOW_PRIVATE_KEY:-}
+      - WHATSAPP_FLOW_MODE=${WHATSAPP_FLOW_MODE:-draft}
     volumes:
       - /var/backups/covet_encrypted:/var/backups/covet_encrypted
       - /root/.covet_backup.key:/run/secrets/covet_backup.key:ro
