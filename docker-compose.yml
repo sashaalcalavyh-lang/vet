@@ -4,9 +4,9 @@ services:
     container_name: vet-postgres
     restart: always
     environment:
-      POSTGRES_USER: vet_admin
-      POSTGRES_PASSWORD: VetSecurePostgres2026!
-      POSTGRES_DB: vet_saas_db
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER requerido en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requerido en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-vet_saas_db}
     volumes:
       - vet-pgdata:/var/lib/postgresql/data
     networks:
@@ -19,26 +19,19 @@ services:
       dockerfile: Dockerfile
     container_name: vet-backend
     restart: always
+    env_file:
+      - .env
     ports:
       - "127.0.0.1:8090:8000"  # Exclusivamente localhost del servidor
     environment:
-      - APP_ENV=production
-      - DATABASE_URL=postgresql+psycopg2://vet_admin:VetSecurePostgres2026!@vet-postgres:5432/vet_saas_db
-      - REDIS_URL=redis://redis_broker:6379/3
-      - CORS_ORIGINS=*
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-latest}
-      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://n8n_app:5678/webhook/vet-cita-alerta}
-      - SECRET_KEY=${SECRET_KEY:-CoVetPepperKeyChileLey21719SecureHmacSha256!}
+      - APP_ENV=${APP_ENV:-production}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL requerido en .env}
+      - REDIS_URL=${REDIS_URL:-redis://redis_broker:6379/3}
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://vet.142.132.233.38.sslip.io}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY requerido en .env}
       - COVET_ADMIN_KEY=${COVET_ADMIN_KEY:-}
-      - ADMIN_API_KEY=${ADMIN_API_KEY:-}
-      - WHATSAPP_VERIFY_TOKEN=${WHATSAPP_VERIFY_TOKEN:-covet_daniela_verify_2026}
-      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-1502091672977050}
-      - WHATSAPP_ACCESS_TOKEN=${WHATSAPP_ACCESS_TOKEN:-}
-      - WHATSAPP_TOKEN=${WHATSAPP_TOKEN:-}
-      - WHATSAPP_FLOW_ID_TRIAGE=${WHATSAPP_FLOW_ID_TRIAGE:-}
-      - WHATSAPP_FLOW_PRIVATE_KEY=${WHATSAPP_FLOW_PRIVATE_KEY:-}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:?ADMIN_API_KEY requerido en .env}
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://n8n_app:5678/webhook/vet-cita-alerta}
       - WHATSAPP_FLOW_MODE=${WHATSAPP_FLOW_MODE:-draft}
     volumes:
       - /var/backups/covet_encrypted:/var/backups/covet_encrypted

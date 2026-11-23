@@ -42,7 +42,7 @@ logger = logging.getLogger("covet_backend")
 # Configuración de Entorno
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql+psycopg2://vet_admin:VetSecurePostgres2026!@vet-postgres:5432/vet_saas_db"
+    "postgresql+psycopg2://vet_admin@vet-postgres:5432/vet_saas_db"
 )
 N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "http://n8n_app:5678/webhook/vet-cita-alerta")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
@@ -2141,16 +2141,18 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# CORS permisivo para Vercel y clientes autorizados
-cors_env = os.getenv("CORS_ORIGINS", "*")
-origins = [o.strip() for o in cors_env.split(",") if o.strip()] or ["*"]
+# CORS estricto por orígenes autorizados (sin wildcard '*' con credenciales)
+cors_env = os.getenv("CORS_ORIGINS", "https://vet.142.132.233.38.sslip.io")
+origins = [o.strip() for o in cors_env.split(",") if o.strip() and o.strip() != "*"]
+if not origins:
+    origins = ["https://vet.142.132.233.38.sslip.io"]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins != ["*"] else ["*"],
+    allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Admin-Key", "X-Hub-Signature-256", "X-Signature", "X-Webhook-Signature"],
 )
 
 def get_db():
@@ -2589,6 +2591,7 @@ def health(force: bool = Query(default=False), db: Session = Depends(get_db)):
         "groq_configured": ext["groq"] == "connected",
         "anthropic_configured": ext["anthropic"] == "connected",
         "whatsapp_configured": ext["whatsapp"] == "connected",
+        "whatsapp_signature_enforced": bool(os.getenv("WHATSAPP_APP_SECRET", "").strip()),
         "email_configured": bool(email_provider and email_key),
         "email_provider": email_provider or "none",
         "services": services,
@@ -6488,19 +6491,97 @@ class JelouMercadoPagoWebhookPayload(BaseModel):
     clinica_slug: Optional[str] = Field(default="dra-daniela-alcazar")
 
 
+def _verify_payment_webhook_hmac(request: Request, raw_body: bytes, body_json: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """
+    Verifica firma criptográfica de MercadoPago (`x-signature`: ts=...,v1=...) o webhook Jelou/CoVet (`x-webhook-signature`).
+    Si MERCADOPAGO_ACCESS_TOKEN está configurado y viene data.id de pago MercadoPago, confirma también vía API oficial.
+    """
+    mp_secret = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "").strip()
+    jelou_secret = os.getenv("JELOU_WEBHOOK_SECRET", "").strip()
+    mp_access_token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+
+    x_sig = (request.headers.get("x-signature") or "").strip()
+    x_req_id = (request.headers.get("x-request-id") or "").strip()
+    x_covet_sig = (request.headers.get("x-webhook-signature") or request.headers.get("x-covet-signature") or "").strip()
+    x_webhook_secret = (request.headers.get("x-webhook-secret") or "").strip()
+
+    # 1. Validación HMAC genérica HMAC-SHA256 sobre raw_body (Jelou / pasarela interna)
+    for sec in (jelou_secret, mp_secret):
+        if sec and x_covet_sig:
+            candidate = x_covet_sig[7:] if x_covet_sig.startswith("sha256=") else x_covet_sig
+            expected = hmac.new(sec.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+            if hmac.compare_digest(candidate.lower(), expected.lower()):
+                return True, None
+        if sec and x_webhook_secret and hmac.compare_digest(x_webhook_secret, sec):
+            return True, None
+
+    # 2. Validación oficial MercadoPago v1 (x-signature: ts=...,v1=...)
+    data_obj = body_json.get("data") if isinstance(body_json.get("data"), dict) else {}
+    mp_data_id = str(data_obj.get("id") or request.query_params.get("data.id") or "").strip()
+    if mp_secret and x_sig:
+        parts = {}
+        for item in x_sig.split(","):
+            if "=" in item:
+                k, v = item.split("=", 1)
+                parts[k.strip()] = v.strip()
+        ts_val = parts.get("ts", "")
+        v1_val = parts.get("v1", "")
+        if ts_val and v1_val:
+            manifest = f"id:{mp_data_id};request-id:{x_req_id};ts:{ts_val};"
+            expected_v1 = hmac.new(mp_secret.encode("utf-8"), manifest.encode("utf-8"), hashlib.sha256).hexdigest()
+            if hmac.compare_digest(v1_val.lower(), expected_v1.lower()):
+                return True, mp_data_id or None
+
+    # 3. Verificación directa contra API de MercadoPago si viene payment_id y hay MERCADOPAGO_ACCESS_TOKEN
+    if mp_access_token and mp_data_id and mp_data_id.isdigit():
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                mp_resp = client.get(
+                    f"https://api.mercadopago.com/v1/payments/{mp_data_id}",
+                    headers={"Authorization": f"Bearer {mp_access_token}"},
+                )
+            if mp_resp.status_code == 200:
+                mp_data = mp_resp.json() or {}
+                if str(mp_data.get("status") or "").lower() == "approved":
+                    return True, str(mp_data.get("external_reference") or "")
+                return False, "NOT_APPROVED"
+        except Exception as exc:
+            logger.warning(f"[MercadoPago API] Error verificando pago {mp_data_id}: {exc}")
+
+    if not mp_secret and not jelou_secret and not mp_access_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook de pagos deshabilitado: configura MERCADOPAGO_WEBHOOK_SECRET o JELOU_WEBHOOK_SECRET.",
+        )
+    return False, None
+
+
 @app.post("/api/v1/covet/webhooks/jelou-mercadopago")
-def webhook_jelou_brain_mercadopago(
-    payload: JelouMercadoPagoWebhookPayload,
+async def webhook_jelou_brain_mercadopago(
+    request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
-    Webhook Transaccional Zero-Friction para Brain de Jelou (WhatsApp Flows) y Mercado Pago Chile:
-    - Si incluye `cita_id` (o `external_reference` numérico), confirma la cita en PostgreSQL (`CONFIRMED`),
-      desbloquea el protocolo de primeros auxilios y notifica por SSE + n8n.
-    - Si es una suscripción de $8.990 (`MEMBERSHIP`), activa la Membresía Cuidado Continuo en PostgreSQL
-      y despacha el comprobante y carné 24/7 por WhatsApp/n8n.
+    Webhook Transaccional Zero-Friction para Brain de Jelou y Mercado Pago Chile.
+    Requiere firma criptográfica HMAC (`x-signature` MercadoPago o `X-Webhook-Signature` SHA-256)
+    o verificación directa contra API oficial de MercadoPago.
     """
+    raw_body = await request.body()
+    try:
+        raw_json = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="Payload JSON inválido.")
+
+    verified, mp_ext_ref = _verify_payment_webhook_hmac(request, raw_body, raw_json)
+    if not verified:
+        logger.warning("[Payment Webhook] Rechazado por firma HMAC inválida o ausente.")
+        raise HTTPException(status_code=401, detail="Firma criptográfica de webhook inválida o ausente.")
+
+    payload = JelouMercadoPagoWebhookPayload(**raw_json)
+    if mp_ext_ref and not payload.external_reference:
+        payload.external_reference = mp_ext_ref
+
     ahora = datetime.datetime.utcnow()
 
     # Caso 1: Confirmación de Cita Agendada (Domicilio $25.000 / Telemedicina $15.000)
@@ -6513,13 +6594,28 @@ def webhook_jelou_brain_mercadopago(
         if not cita:
             raise HTTPException(status_code=404, detail=f"Cita #{target_cita_id} no encontrada.")
         cita.estado_reserva = "CONFIRMED"
+        cita.estado_cita = "CONFIRMED"
+        cita.confirmada = True
         cita.pagado = True
+        cita.pago_estado = "PAID_GATEWAY"
+        cita.pago_metodo = payload.provider or "MERCADOPAGO"
+        cita_slug = (cita.clinica_slug or payload.clinica_slug or "dra-daniela-alcazar").strip().lower()
+        record_clinical_audit(
+            db=db,
+            clinica_slug=cita_slug,
+            actor=f"WEBHOOK:{payload.provider or 'MERCADOPAGO'}",
+            accion="PAYMENT_WEBHOOK_CONFIRMED",
+            entidad="citas",
+            entidad_id=str(cita.id),
+            detalle=f"Monto={cita.monto_clp or payload.monto_clp}",
+        )
         db.commit()
         db.refresh(cita)
 
         seq = broadcast_clinical_event(
             "APPOINTMENT_PAID_JELOU",
             {
+                "clinica_slug": cita_slug,
                 "cita_id": cita.id,
                 "provider": payload.provider,
                 "monto_clp": cita.monto_clp or payload.monto_clp,
@@ -8450,18 +8546,45 @@ def verify_meta_whatsapp_webhook(
     )
 
 
+def _verify_meta_webhook_signature(request: Request, raw_body: bytes) -> None:
+    """
+    Valida header X-Hub-Signature-256 (sha256=<hmac>) con WHATSAPP_APP_SECRET.
+    Si WHATSAPP_APP_SECRET está configurado (o WHATSAPP_REQUIRE_SIGNATURE=true), exige firma válida.
+    """
+    app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+    require_sig = os.getenv("WHATSAPP_REQUIRE_SIGNATURE", "false").strip().lower() in ("1", "true", "yes")
+    if not app_secret:
+        if require_sig:
+            raise HTTPException(status_code=503, detail="WHATSAPP_APP_SECRET no configurado en el servidor.")
+        logger.warning("[WhatsApp Security] WHATSAPP_APP_SECRET aún no configurado; configurarlo en Meta App Basic Settings.")
+        return
+
+    sig_header = (request.headers.get("x-hub-signature-256") or "").strip()
+    if not sig_header.startswith("sha256="):
+        raise HTTPException(status_code=401, detail="Header X-Hub-Signature-256 requerido.")
+    received_hex = sig_header[7:].strip()
+    expected_hex = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(received_hex.lower(), expected_hex.lower()):
+        logger.warning("[WhatsApp Security] Firma X-Hub-Signature-256 inválida rechazada.")
+        raise HTTPException(status_code=401, detail="Firma criptográfica X-Hub-Signature-256 inválida.")
+
+
 @app.post("/api/v1/covet/whatsapp/webhook")
-def handle_meta_whatsapp_webhook(
-    payload: Dict[str, Any],
+async def handle_meta_whatsapp_webhook(
+    request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
-    Gestor Multi-Veterinario 100% Nativo de Mensajes de WhatsApp Cloud API:
-    - Enruta automáticamente por `metadata.phone_number_id` (Dra. Daniela, 2ª Veterinaria Piloto o futuros clientes).
-    - Soporta comandos de desarrollador (`/modo daniela`, `/modo vet2`, `/modo info`) para probar todos los perfiles desde el número gratuito de prueba de Meta.
-    - Cierra pagos dentro del mismo chat mostrando los datos de transferencia bancaria de cada doctora y recibiendo confirmación por botón o foto del comprobante.
+    Gestor Multi-Veterinario 100% Nativo de Mensajes de WhatsApp Cloud API con verificación HMAC X-Hub-Signature-256.
     """
+    raw_body = await request.body()
+    _verify_meta_webhook_signature(request, raw_body)
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido en webhook WhatsApp.")
+
     ahora = datetime.datetime.utcnow()
     outbound_dispatches: List[Dict[str, Any]] = []
 
@@ -10254,11 +10377,18 @@ def get_covet_whatsapp_flow_json():
 
 @app.post("/api/v1/whatsapp/flow-webhook")
 @app.post("/api/v1/covet/whatsapp/flow-webhook")
-def handle_whatsapp_flow_webhook(payload: Dict[str, Any], db: Session = Depends(get_db)):
+async def handle_whatsapp_flow_webhook(request: Request, db: Session = Depends(get_db)):
     """
     Endpoint oficial de intercambio de datos para WhatsApp Flows (data_exchange / INIT / ping).
-    Inyecta dinámicamente `${data.banner_image}` desde PostgreSQL según la veterinaria activa.
+    Verifica firma X-Hub-Signature-256 cuando WHATSAPP_APP_SECRET está configurado.
     """
+    raw_body = await request.body()
+    _verify_meta_webhook_signature(request, raw_body)
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON inválido en flow-webhook.")
+
     is_encrypted = all(
         k in payload for k in ("encrypted_aes_key", "encrypted_flow_data", "initial_vector")
     )
