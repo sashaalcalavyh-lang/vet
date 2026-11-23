@@ -198,12 +198,23 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
             },
         )
 
-        class DummyDB:
-            def commit(self):
-                pass
+        from unittest.mock import MagicMock
 
-            def refresh(self, obj):
-                pass
+        tutor_ok = m.TutorDB(id=1, nombre="Sasha", telefono="+56958083908", email="sasha@covet.cl")
+        pac_ok = m.PacienteDB(id=1, tutor_id=1, nombre="Igor", especie="Canino")
+        db = MagicMock()
+
+        def fake_query(model):
+            q = MagicMock()
+            if model is m.TutorDB:
+                q.filter.return_value.first.return_value = tutor_ok
+            elif model is m.PacienteDB:
+                q.filter.return_value.first.return_value = pac_ok
+            else:
+                q.filter.return_value.first.return_value = None
+            return q
+
+        db.query.side_effect = fake_query
 
         with (
             patch.object(m, "broadcast_clinical_event"),
@@ -214,7 +225,7 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
             ),
         ):
             dispatches = m._finalize_whatsapp_cita_confirmation_and_dispatch(
-                db=DummyDB(),
+                db=db,
                 cita=cita,
                 raw_from="56958083908",
                 clean_phone="+56958083908",
@@ -305,6 +316,110 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
             res_estado_ok = m._dispatch_single_clinical_reminder(db, rem, rem.proximo_envio_utc)
         self.assertEqual(res_estado_ok, "ENVIADO")
         self.assertEqual(rem.delivery_mode, "AUTO_24H")
+
+    def test_email_validation_capture_and_out_of_window_reminder_email(self):
+        """Valida correos, pide correo solo si falta, y envía email automático si ventana 24h cerró."""
+        from unittest.mock import MagicMock
+
+        self.assertEqual(m._extract_valid_email("Mi correo es Sasha.Vet+1@gmail.com!"), "sasha.vet+1@gmail.com")
+        self.assertIsNone(m._extract_valid_email("hola no tengo correo"))
+
+        # Modo sandbox cuando no hay RESEND_API_KEY / BREVO_API_KEY
+        with patch.dict("os.environ", {"RESEND_API_KEY": "", "BREVO_API_KEY": ""}, clear=False):
+            sandbox_res = m.send_covet_email("sasha@ejemplo.cl", "Prueba", "<p>Hola</p>")
+            self.assertEqual(sandbox_res["mode"], "EMAIL_SANDBOX_LOG")
+
+        # Si existe tutor sin email al finalizar cita, pasa a AWAITING_TUTOR_EMAIL y agrega prompt
+        t = m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+        tutor_no_email = m.TutorDB(id=9, nombre="Sasha", telefono="+56958083908", email=None, activo_whatsapp=True)
+        pac = m.PacienteDB(id=20, tutor_id=9, nombre="Igor", especie="Canino")
+        cita = m.CitaDB(
+            id=18,
+            paciente_id=20,
+            fecha_hora=datetime.datetime(2026, 11, 24, 13, 0, 0),
+            motivo="Control",
+            modalidad="DOMICILIO",
+            ventana_horaria="Mañana",
+            monto_clp=25000,
+            sintomas_triaje={},
+        )
+        session = m.WhatsAppSessionDB(telefono="+56958083908", current_step="MAIN_MENU", context_json={})
+        db = MagicMock()
+
+        def fake_query(model):
+            q = MagicMock()
+            if model is m.TutorDB:
+                q.filter.return_value.first.return_value = tutor_no_email
+            elif model is m.PacienteDB:
+                q.filter.return_value.first.return_value = pac
+            elif model is m.ClinicalReminderDB:
+                q.filter.return_value.first.return_value = None
+            return q
+
+        db.query.side_effect = fake_query
+        bg = BackgroundTasks()
+        with (
+            patch.object(m, "broadcast_clinical_event"),
+            patch.object(
+                m,
+                "send_whatsapp_cloud_message",
+                side_effect=lambda to, payload, **kw: {"dispatched_to_meta": True, "payload": payload},
+            ),
+        ):
+            dispatches = m._finalize_whatsapp_cita_confirmation_and_dispatch(
+                db=db,
+                cita=cita,
+                raw_from="56958083908",
+                clean_phone="+56958083908",
+                profile_name="Sasha",
+                clinica_slug="dra-daniela-alcazar",
+                session_row=session,
+                ctx=session.context_json,
+                tenant_cfg=t,
+                incoming_phone_id="",
+                metodo_confirmado="COMPROBANTE_FOTO_WHATSAPP",
+                background_tasks=bg,
+            )
+
+        self.assertEqual(session.current_step, "AWAITING_TUTOR_EMAIL")
+        self.assertEqual(len(dispatches), 2)
+        self.assertEqual(
+            dispatches[1]["payload"]["interactive"]["action"]["buttons"][0]["reply"]["id"],
+            "SKIP_EMAIL_CAPTURE",
+        )
+
+        # Fuera de ventana 24h y con email -> pasa a Bandeja $0 y envía email automático
+        tutor_with_email = m.TutorDB(id=9, nombre="Sasha", telefono="+56958083908", email="sasha@covet.cl", activo_whatsapp=True)
+        rem_due = m.ClinicalReminderDB(
+            id=99,
+            clinica_slug="dra-daniela-alcazar",
+            tutor_id=9,
+            tutor_nombre="Sasha",
+            tutor_telefono="+56958083908",
+            paciente_nombre="Igor",
+            especie="Canino",
+            tipo="VACUNA",
+            titulo="Refuerzo Óctuple",
+            detalle_clinico="Control anual",
+            proximo_envio_utc=datetime.datetime(2026, 11, 25, 12, 30, 0),
+            estado="PENDIENTE",
+            delivery_mode="AUTO_24H",
+        )
+        db_rem = MagicMock()
+        db_rem.query.side_effect = lambda model: (
+            MagicMock(**{"filter.return_value.first.return_value": tutor_with_email})
+            if model is m.TutorDB
+            else MagicMock(**{"filter.return_value.first.return_value": None})
+        )
+        with (
+            patch.object(m, "_is_within_24h_whatsapp_window", return_value=(False, None)),
+            patch.object(m, "send_covet_email", return_value={"sent": True, "mode": "EMAIL_SENT"}) as mock_email,
+        ):
+            st = m._dispatch_single_clinical_reminder(db_rem, rem_due, datetime.datetime(2026, 11, 25, 12, 31, 0))
+        self.assertEqual(st, "ESPERANDO_MANUAL")
+        self.assertEqual(rem_due.canal_email_status, "EMAIL_SENT")
+        self.assertIsNotNone(rem_due.email_enviado_at)
+        mock_email.assert_called_once()
 
 
 if __name__ == "__main__":

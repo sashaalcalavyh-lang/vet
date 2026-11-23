@@ -919,9 +919,9 @@
                 <section class="glass-panel section-card">
                   <div class="section-card-title">
                     <span class="section-icon">📱</span>
-                    <h3>Tutor & Notificación WhatsApp</h3>
+                    <h3>Tutor & Notificación (WhatsApp + Correo)</h3>
                   </div>
-                  <div class="form-grid-2">
+                  <div class="form-grid-3">
                     <div class="input-group">
                       <label for="review-tutor-nombre">Nombre del Tutor/Dueño *</label>
                       <input type="text" id="review-tutor-nombre" required placeholder="Ej: Marcela Soto"
@@ -931,6 +931,11 @@
                       <label for="review-tutor-telefono">WhatsApp Tutor (+569XXXXXXXX) *</label>
                       <input type="tel" id="review-tutor-telefono" required placeholder="+56912345678"
                         pattern="^(\+?56)?9\d{8}$" class="glass-input font-mono">
+                    </div>
+                    <div class="input-group">
+                      <label for="review-tutor-email">Correo del Tutor (Recetas y Recordatorios $0)</label>
+                      <input type="email" id="review-tutor-email" placeholder="nombre@correo.cl"
+                        class="glass-input">
                     </div>
                   </div>
                 </section>
@@ -1009,6 +1014,16 @@
                       <div class="soap-tag next-tag">📅 Próximos Pasos & Control</div>
                       <textarea id="review-proximos-pasos" rows="2" class="glass-textarea auto-resize"
                         placeholder="Fecha de control o vacunas..."></textarea>
+                    </div>
+                    <div class="soap-field-group">
+                      <div class="soap-tag next-tag" style="background: rgba(59, 130, 246, 0.14); color: #2563eb;">🧪 Orden de Exámenes (Opcional — va en PDF y Correo)</div>
+                      <textarea id="review-orden-examenes" rows="2" class="glass-textarea auto-resize"
+                        placeholder="Ej: Hemograma completo, perfil bioquímico renal/hepático, ecografía abdominal..."></textarea>
+                    </div>
+                    <div class="soap-field-group">
+                      <div class="soap-tag next-tag" style="background: rgba(168, 85, 247, 0.14); color: #7e22ce;">📜 Certificado / Recomendaciones (Opcional — va en PDF y Correo)</div>
+                      <textarea id="review-certificado-recomendaciones" rows="2" class="glass-textarea auto-resize"
+                        placeholder="Ej: Reposo por 48h, dieta blanda, certificado de atención médica al día..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag s-tag"

@@ -1168,6 +1168,7 @@ const formSoapReview = document.getElementById('form-soap-review');
 const soapFicheIdInput = document.getElementById('soap-fiche-id');
 const reviewTutorNombre = document.getElementById('review-tutor-nombre');
 const reviewTutorTelefono = document.getElementById('review-tutor-telefono');
+const reviewTutorEmail = document.getElementById('review-tutor-email');
 const reviewPacienteNombre = document.getElementById('review-paciente-nombre');
 const reviewEspecie = document.getElementById('review-especie');
 const reviewRaza = document.getElementById('review-raza');
@@ -1178,6 +1179,8 @@ const reviewExamenFisico = document.getElementById('review-examen-fisico');
 const reviewDiagnostico = document.getElementById('review-diagnostico');
 const reviewPlanTerapeutico = document.getElementById('review-plan-terapeutico');
 const reviewProximosPasos = document.getElementById('review-proximos-pasos');
+const reviewOrdenExamenes = document.getElementById('review-orden-examenes');
+const reviewCertificadoRecomendaciones = document.getElementById('review-certificado-recomendaciones');
 const reviewResumenAmigable = document.getElementById('review-resumen-amigable');
 const reviewTranscriptRaw = document.getElementById('review-transcript-raw');
 const btnConfirmSoap = document.getElementById('btn-confirm-soap');
@@ -1541,6 +1544,9 @@ function fillSoapFormFields(fiche) {
   soapFicheIdInput.value = fiche.id || '';
   reviewTutorNombre.value = json.tutor_nombre || 'Por definir';
   reviewTutorTelefono.value = json.tutor_telefono || '';
+  if (reviewTutorEmail) {
+    reviewTutorEmail.value = fiche.tutor_email || json.tutor_email || '';
+  }
   reviewPacienteNombre.value = json.paciente_nombre || 'Paciente';
   reviewEspecie.value = json.especie || 'Canino';
   reviewRaza.value = json.raza || 'Mestizo';
@@ -1551,6 +1557,12 @@ function fillSoapFormFields(fiche) {
   reviewDiagnostico.value = json.diagnostico_presuntivo || '';
   reviewPlanTerapeutico.value = json.plan_terapeutico || '';
   reviewProximosPasos.value = json.proximos_pasos || '';
+  if (reviewOrdenExamenes) {
+    reviewOrdenExamenes.value = json.orden_examenes || '';
+  }
+  if (reviewCertificadoRecomendaciones) {
+    reviewCertificadoRecomendaciones.value = json.certificado_o_recomendaciones || '';
+  }
   if (reviewResumenAmigable) {
     reviewResumenAmigable.value = json.resumen_amigable_tutor || '';
   }
@@ -1891,6 +1903,7 @@ formSoapReview.addEventListener('submit', async (e) => {
   const payload = {
     tutor_nombre: reviewTutorNombre.value.trim(),
     tutor_telefono: rawTel,
+    tutor_email: reviewTutorEmail ? reviewTutorEmail.value.trim() : '',
     paciente_nombre: reviewPacienteNombre.value.trim(),
     especie: reviewEspecie.value,
     raza: reviewRaza.value.trim() || 'Mestizo',
@@ -1901,6 +1914,8 @@ formSoapReview.addEventListener('submit', async (e) => {
     diagnostico_presuntivo: reviewDiagnostico.value.trim(),
     plan_terapeutico: reviewPlanTerapeutico.value.trim(),
     proximos_pasos: reviewProximosPasos.value.trim(),
+    orden_examenes: reviewOrdenExamenes ? reviewOrdenExamenes.value.trim() : '',
+    certificado_o_recomendaciones: reviewCertificadoRecomendaciones ? reviewCertificadoRecomendaciones.value.trim() : '',
     resumen_amigable_tutor: reviewResumenAmigable ? reviewResumenAmigable.value.trim() : '',
     consentimiento_tutor_presencial: consentPresencial,
     recordatorios_sugeridos: activeReminders
@@ -1955,12 +1970,15 @@ formSoapReview.addEventListener('submit', async (e) => {
     if (modalSuccessPhone) modalSuccessPhone.textContent = payload.tutor_telefono || '--';
     const modalSuccessSub = document.getElementById('modal-success-subtitle');
     if (modalSuccessSub) {
+      const emailSuffix = resData.email_doc_status === 'EMAIL_SENT'
+        ? ' 📧 También enviamos PDF + documentos al correo del tutor.'
+        : (resData.tutor_email ? ' 📧 Correo registrado (listo al activar API key de envío).' : '');
       if (resData.receta_wa_status === 'SENT_AUTO_24H') {
-        modalSuccessSub.textContent = '✅ Receta PDF oficial enviada automáticamente al WhatsApp del tutor (ventana 24h gratis).';
+        modalSuccessSub.textContent = '✅ Receta PDF oficial enviada automáticamente al WhatsApp del tutor (ventana 24h gratis).' + emailSuffix;
       } else if (resData.receta_wa_status === 'PENDING_24H_WINDOW') {
-        modalSuccessSub.textContent = '📲 Ventana 24h cerrada: muestra tu QR al tutor para envío automático apenas diga "Hola", o envíala por tu WhatsApp ($0).';
+        modalSuccessSub.textContent = '📲 Ventana 24h cerrada en WhatsApp: muestra tu QR al tutor o envíala por tu WhatsApp ($0).' + emailSuffix;
       } else {
-        modalSuccessSub.textContent = 'La atención fue guardada en PostgreSQL.';
+        modalSuccessSub.textContent = 'La atención fue guardada en PostgreSQL.' + emailSuffix;
       }
     }
     const btnSuccessDownloadBinPdf = document.getElementById('btn-success-download-bin-pdf');
@@ -3886,7 +3904,12 @@ async function loadClinicalRemindersList() {
         : `📅 ${rem.estado}`;
       const freqLabel = rem.frecuencia_horas
         ? `Cada ${rem.frecuencia_horas}h • Dosis ${rem.dosis_enviadas}/${rem.total_dosis}`
-        : `Hora Chile 09:30`;
+        : `Hora Chile ${escapeHtml(rem.hora_chile_objetivo || '09:30')}`;
+      const emailBadge = rem.canal_email_status === 'EMAIL_SENT'
+        ? `<span class="cita-status-tag" style="background:rgba(37,99,235,0.12);color:#1d4ed8;">📧 Enviado al correo</span>`
+        : rem.tutor_email
+        ? `<span class="cita-status-tag" style="background:rgba(100,116,139,0.12);color:#475569;">📧 ${escapeHtml(rem.tutor_email)}</span>`
+        : '';
 
       return `
         <div class="appointment-item" style="border-left: 4px solid ${rem.estado === 'ESPERANDO_MANUAL' ? '#f59e0b' : '#e91e63'};">
@@ -3895,7 +3918,10 @@ async function loadClinicalRemindersList() {
               <strong>🔔 ${escapeHtml(rem.titulo)}</strong>
               <small style="margin-left:0.35rem;">🐾 ${escapeHtml(rem.paciente_nombre)} (${escapeHtml(rem.tutor_nombre)} · ${escapeHtml(rem.tutor_telefono)})</small>
             </div>
-            <span class="cita-status-tag" style="background:${badgeColor};">${statusLabel}</span>
+            <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+              ${emailBadge}
+              <span class="cita-status-tag" style="background:${badgeColor};">${statusLabel}</span>
+            </div>
           </div>
           <div style="font-size:0.83rem; margin:0.35rem 0;">
             ⏰ <strong>Próximo envío:</strong> ${escapeHtml(rem.proximo_envio_chile || '--')} (${freqLabel})

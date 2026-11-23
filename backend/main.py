@@ -4,6 +4,7 @@ Persistencia en PostgreSQL, procesamiento SOAP con IA (Groq Whisper + Anthropic 
 e integración con n8n para WhatsApp.
 """
 import os
+import html
 import hmac
 import hashlib
 import time
@@ -391,6 +392,8 @@ class ClinicalReminderDB(Base):
     delivery_mode = Column(String(30), nullable=False, default="AUTO_24H")
     ultimo_envio_utc = Column(DateTime, nullable=True)
     ultima_confirmacion_tutor_utc = Column(DateTime, nullable=True)
+    email_enviado_at = Column(DateTime, nullable=True)
+    canal_email_status = Column(String(40), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
@@ -586,6 +589,8 @@ def run_safe_migrations(engine_instance):
             """))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_estado_due ON clinical_reminders (estado, proximo_envio_utc);"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_clinica ON clinical_reminders (clinica_slug);"))
+            conn.execute(text("ALTER TABLE clinical_reminders ADD COLUMN IF NOT EXISTS email_enviado_at TIMESTAMP;"))
+            conn.execute(text("ALTER TABLE clinical_reminders ADD COLUMN IF NOT EXISTS canal_email_status VARCHAR(40);"))
 
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS doctor_educational_cards (
@@ -1233,6 +1238,10 @@ class SOAPFicheSchema(BaseModel):
         default="",
         description="Teléfono en formato +569XXXXXXXX si se menciona, o cadena vacía"
     )
+    tutor_email: Optional[str] = Field(
+        default="",
+        description="Correo electrónico del tutor para envío automático de documentos y recordatorios"
+    )
     paciente_nombre: str = Field(
         ...,
         description="Nombre del paciente/mascota"
@@ -1272,6 +1281,14 @@ class SOAPFicheSchema(BaseModel):
     proximos_pasos: str = Field(
         ...,
         description="Fecha o plazo de próximo control, vacunas o exámenes complementarios sugeridos"
+    )
+    orden_examenes: Optional[str] = Field(
+        default="",
+        description="Órdenes de exámenes de laboratorio, ecografía o radiografía solicitados"
+    )
+    certificado_o_recomendaciones: Optional[str] = Field(
+        default="",
+        description="Certificado de atención, reposo, dieta o recomendaciones adicionales para el tutor"
     )
     resumen_amigable_tutor: Optional[str] = Field(
         default="",
@@ -1906,6 +1923,272 @@ def _check_http_api_key(url: str, headers: Dict[str, str], missing: bool) -> str
         return f"unreachable: {type(exc).__name__}"
 
 
+def _extract_valid_email(raw_text: Optional[str]) -> Optional[str]:
+    """Extrae y valida un correo electrónico limpio desde texto ingresado por el usuario."""
+    import re
+    txt = str(raw_text or "").strip().lower()
+    if not txt:
+        return None
+    m_email = re.search(r"([a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})", txt)
+    if not m_email:
+        return None
+    candidate = m_email.group(1)
+    return candidate[:100] if len(candidate) <= 100 else None
+
+
+def _get_active_email_provider() -> Tuple[Optional[str], str, str]:
+    """Retorna `(provider, api_key, from_addr)` para Resend o Brevo vía HTTPS puerto 443."""
+    preferred = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    from_addr = os.getenv("EMAIL_FROM_ADDRESS", "").strip() or "CoVet Clínica <no-reply@covet.cl>"
+
+    if preferred == "brevo" and brevo_key:
+        return "brevo", brevo_key, from_addr
+    if preferred == "resend" and resend_key:
+        return "resend", resend_key, from_addr
+    if resend_key:
+        return "resend", resend_key, from_addr
+    if brevo_key:
+        return "brevo", brevo_key, from_addr
+    return None, "", from_addr
+
+
+def send_covet_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str = "",
+    reply_to: Optional[str] = None,
+    attachments: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Envía correo electrónico transaccional por API HTTPS gratuita (Resend o Brevo, puerto 443).
+    Si aún no hay API key en `.env`, registra modo `EMAIL_SANDBOX_LOG` sin fallar.
+    """
+    clean_to = _extract_valid_email(to_email)
+    if not clean_to:
+        return {"sent": False, "mode": "INVALID_EMAIL"}
+
+    provider, api_key, from_addr = _get_active_email_provider()
+    if not provider or not api_key:
+        logger.info(f"[CoVet Email Sandbox] to={clean_to} subject={subject!r} attachments={len(attachments or [])}")
+        return {
+            "sent": False,
+            "mode": "EMAIL_SANDBOX_LOG",
+            "provider": "none",
+            "to": clean_to,
+            "subject": subject,
+        }
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            if provider == "resend":
+                payload: Dict[str, Any] = {
+                    "from": from_addr,
+                    "to": [clean_to],
+                    "subject": subject[:200],
+                    "html": html_body,
+                }
+                if text_body:
+                    payload["text"] = text_body
+                if reply_to and _extract_valid_email(reply_to):
+                    payload["reply_to"] = _extract_valid_email(reply_to)
+                if attachments:
+                    payload["attachments"] = [
+                        {
+                            "filename": a["filename"],
+                            "content": base64.b64encode(a["content_bytes"]).decode("ascii"),
+                        }
+                        for a in attachments
+                        if a.get("content_bytes")
+                    ]
+                resp = client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+            else:
+                sender_name = "CoVet Clínica"
+                sender_email = from_addr
+                if "<" in from_addr and ">" in from_addr:
+                    sender_name = from_addr.split("<", 1)[0].strip().strip('"') or sender_name
+                    sender_email = from_addr.split("<", 1)[1].split(">", 1)[0].strip()
+                payload = {
+                    "sender": {"name": sender_name, "email": sender_email},
+                    "to": [{"email": clean_to}],
+                    "subject": subject[:200],
+                    "htmlContent": html_body,
+                }
+                if text_body:
+                    payload["textContent"] = text_body
+                if reply_to and _extract_valid_email(reply_to):
+                    payload["replyTo"] = {"email": _extract_valid_email(reply_to)}
+                if attachments:
+                    payload["attachment"] = [
+                        {
+                            "name": a["filename"],
+                            "content": base64.b64encode(a["content_bytes"]).decode("ascii"),
+                        }
+                        for a in attachments
+                        if a.get("content_bytes")
+                    ]
+                resp = client.post(
+                    "https://api.brevo.com/v3/smtp/email",
+                    headers={"api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+
+        if resp.status_code in (200, 201, 202):
+            logger.info(f"[CoVet Email SENT via {provider}] to={clean_to} subject={subject!r}")
+            return {"sent": True, "mode": "EMAIL_SENT", "provider": provider, "to": clean_to}
+        logger.warning(f"[CoVet Email ERROR via {provider}] status={resp.status_code} body={resp.text[:300]}")
+        return {"sent": False, "mode": f"HTTP_{resp.status_code}", "provider": provider, "to": clean_to}
+    except Exception as exc:
+        logger.error(f"[CoVet Email EXCEPTION via {provider}] {exc}")
+        return {"sent": False, "mode": f"ERROR_{type(exc).__name__}", "provider": provider, "to": clean_to}
+
+
+def _send_cita_confirmed_email(
+    db: Session,
+    cita: Optional[CitaDB],
+    tutor: Optional[TutorDB],
+    paciente: Optional[PacienteDB],
+    clinica_slug: str,
+    rem_chile_str: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Envía respaldo por correo electrónico al confirmar una cita (Domicilio o Telemedicina)."""
+    clean_email = _extract_valid_email(tutor.email if tutor else None)
+    if not clean_email or not cita:
+        return {"sent": False, "mode": "NO_EMAIL"}
+
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clinica_slug).first()
+    doc_name = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or tenant_cfg["nombre_doctora"]
+    reply_to = marca.email_privacidad if marca else None
+    pet_name = (paciente.nombre if paciente else None) or ((cita.sintomas_triaje or {}).get("paciente_nombre") if isinstance(cita.sintomas_triaje, dict) else "tu mascota")
+    fecha_chile = _utc_to_chile_str(cita.fecha_hora) or "Horario confirmado"
+    triaje = cita.sintomas_triaje if isinstance(cita.sintomas_triaje, dict) else {}
+    gps = triaje.get("gps_ubicacion") if isinstance(triaje.get("gps_ubicacion"), dict) else {}
+    addr_txt = triaje.get("direccion_domicilio_texto") or ""
+    loc_html = ""
+    if gps.get("maps_url"):
+        loc_html = f"<p><strong>Ubicación GPS registrada:</strong> <a href=\"{gps['maps_url']}\">Ver en Google Maps</a></p>"
+    elif addr_txt:
+        loc_html = f"<p><strong>Dirección registrada:</strong> {html.escape(str(addr_txt))}</p>"
+    rem_html = f"<p><strong>Recordatorio programado:</strong> {html.escape(rem_chile_str)} hrs (Chile)</p>" if rem_chile_str else ""
+
+    subject = f"✅ Cita #{cita.id} Confirmada — {pet_name} ({doc_name})"
+    html_body = (
+        f"<div style=\"font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1e293b;\">"
+        f"<h2 style=\"color:#e91e63;\">🐾 Confirmación de Cita #{cita.id}</h2>"
+        f"<p>Hola <strong>{html.escape(tutor.nombre or 'Tutor(a)')}</strong>, tu reserva con <strong>{html.escape(doc_name)}</strong> está confirmada:</p>"
+        f"<ul>"
+        f"<li><strong>Paciente:</strong> {html.escape(str(pet_name))}</li>"
+        f"<li><strong>Modalidad:</strong> {html.escape(str(cita.modalidad or 'DOMICILIO'))}</li>"
+        f"<li><strong>Fecha / Bloque (Chile):</strong> {html.escape(fecha_chile)} ({html.escape(str(cita.ventana_horaria or ''))})</li>"
+        f"<li><strong>Motivo:</strong> {html.escape(str(cita.motivo or 'Consulta clínica'))}</li>"
+        f"<li><strong>Valor pagado:</strong> {format_clp(int(cita.monto_clp or 0))} CLP</li>"
+        f"</ul>"
+        f"{loc_html}{rem_html}"
+        f"<p style=\"font-size:13px;color:#64748b;\">Por este correo recibirás tus recordatorios médicos, recetas PDF, órdenes de exámenes y certificados emitidos por {html.escape(doc_name)}.</p>"
+        f"</div>"
+    )
+    return send_covet_email(clean_email, subject, html_body, reply_to=reply_to)
+
+
+def _send_clinical_reminder_email(
+    db: Session,
+    rem: ClinicalReminderDB,
+    tutor: Optional[TutorDB],
+) -> Dict[str, Any]:
+    """Envía por correo recordatorios médicos/citas/vacunas cuando la ventana 24h de WhatsApp cerró."""
+    clean_email = _extract_valid_email(tutor.email if tutor else None)
+    if not clean_email:
+        return {"sent": False, "mode": "NO_EMAIL"}
+
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(rem.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == rem.clinica_slug).first()
+    doc_name = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or tenant_cfg["nombre_doctora"]
+    reply_to = marca.email_privacidad if marca else None
+    fecha_chile = _utc_to_chile_str(rem.proximo_envio_utc) or "Hoy"
+    subject = f"🔔 Recordatorio para {rem.paciente_nombre}: {rem.titulo}"
+    html_body = (
+        f"<div style=\"font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1e293b;\">"
+        f"<h2 style=\"color:#e91e63;\">🔔 Recordatorio Veterinario — {html.escape(doc_name)}</h2>"
+        f"<p>Hola <strong>{html.escape(rem.tutor_nombre or 'Tutor(a)')}</strong>,</p>"
+        f"<p>Te recordamos el siguiente cuidado programado para <strong>{html.escape(rem.paciente_nombre)}</strong>:</p>"
+        f"<div style=\"padding:12px 16px;border-left:4px solid #e91e63;background:#fdf2f8;margin:12px 0;\">"
+        f"<strong>{html.escape(rem.titulo)}</strong><br>"
+        f"<span>Tipo: {html.escape(rem.tipo)} · Fecha Chile: {html.escape(fecha_chile)}</span>"
+        f"{'<br><span>' + html.escape(rem.detalle_clinico) + '</span>' if rem.detalle_clinico else ''}"
+        f"</div>"
+        f"<p style=\"font-size:13px;color:#475569;\">Si necesitas reagendar o consultar, escríbenos directo por WhatsApp para abrir atención inmediata.</p>"
+        f"</div>"
+    )
+    return send_covet_email(clean_email, subject, html_body, reply_to=reply_to)
+
+
+def _dispatch_clinical_documents_email_on_confirm(
+    db: Session,
+    fiche: MedicalFicheDB,
+    tutor: TutorDB,
+    paciente: PacienteDB,
+    clinica_slug: str,
+    consent_ok: bool,
+) -> str:
+    """Envía por correo la Receta PDF adjunta + órdenes de exámenes, recomendaciones y certificado."""
+    if not consent_ok:
+        return "NO_CONSENT"
+    clean_email = _extract_valid_email(tutor.email)
+    if not clean_email:
+        return "NO_EMAIL"
+
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clinica_slug).first()
+    contrato = db.query(VetDPAContratoDB).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
+    pdf_bytes, folio = _build_receta_medica_pdf_bytes(fiche, marca, contrato)
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    doc_name = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or tenant_cfg["nombre_doctora"]
+    reply_to = marca.email_privacidad if marca else None
+
+    j = fiche.json_estructurado if isinstance(fiche.json_estructurado, dict) else {}
+    diagnostico = str(j.get("diagnostico_presuntivo") or "")
+    plan = str(j.get("plan_terapeutico") or "")
+    proximos = str(j.get("proximos_pasos") or "")
+    orden_ex = str(j.get("orden_examenes") or "").strip()
+    cert_rec = str(j.get("certificado_o_recomendaciones") or "").strip()
+    resumen = str(j.get("resumen_amigable_tutor") or "").strip()
+
+    extra_blocks = ""
+    if orden_ex:
+        extra_blocks += f"<h3>🧪 Orden de Exámenes</h3><p>{html.escape(orden_ex).replace(chr(10), '<br>')}</p>"
+    if cert_rec:
+        extra_blocks += f"<h3>📜 Certificado / Recomendaciones</h3><p>{html.escape(cert_rec).replace(chr(10), '<br>')}</p>"
+
+    safe_pet = "".join(c for c in (paciente.nombre or "Mascota") if c.isalnum() or c in ("-", "_")) or "Mascota"
+    subject = f"🩺 Documentos Clínicos y Receta PDF de {paciente.nombre} — {doc_name}"
+    html_body = (
+        f"<div style=\"font-family:Arial,sans-serif;max-width:620px;margin:auto;color:#1e293b;\">"
+        f"<h2 style=\"color:#e91e63;\">🩺 Documentos Médicos de {html.escape(paciente.nombre)}</h2>"
+        f"<p>Hola <strong>{html.escape(tutor.nombre or 'Tutor(a)')}</strong>, adjuntamos el documento oficial en PDF firmado por <strong>{html.escape(doc_name)}</strong> (Folio <code>{folio}</code>).</p>"
+        f"{'<div style=\"padding:10px 14px;background:#f0fdfa;border-left:4px solid #0d9488;margin:10px 0;\"><strong>Resumen para el tutor:</strong><br>' + html.escape(resumen).replace(chr(10), '<br>') + '</div>' if resumen else ''}"
+        f"<h3>Diagnóstico / Motivo Clínico</h3><p>{html.escape(diagnostico).replace(chr(10), '<br>')}</p>"
+        f"<h3>💊 Receta Médica e Indicaciones</h3><p>{html.escape(plan).replace(chr(10), '<br>')}</p>"
+        f"{extra_blocks}"
+        f"<h3>📅 Próximos Pasos y Control</h3><p>{html.escape(proximos).replace(chr(10), '<br>')}</p>"
+        f"<p style=\"font-size:12px;color:#64748b;\">Emitido por {html.escape(doc_name)} bajo cumplimiento Ley N° 21.719 • CoVet.</p>"
+        f"</div>"
+    )
+    res = send_covet_email(
+        clean_email,
+        subject,
+        html_body,
+        reply_to=reply_to,
+        attachments=[{"filename": f"Receta_y_Documentos_{safe_pet}_{folio}.pdf", "content_bytes": pdf_bytes}],
+    )
+    return str(res.get("mode") or "EMAIL_SANDBOX_LOG")
+
+
 def _check_whatsapp_health() -> str:
     """Verifica en Meta Graph API que el phone_number_id y token de WhatsApp estén activos."""
     phone_id, token = _get_active_whatsapp_credentials()
@@ -1986,12 +2269,14 @@ def health(force: bool = Query(default=False), db: Session = Depends(get_db)):
         db_status = f"unreachable: {str(e)}"
 
     ext = _get_external_services_health(force=force)
+    email_provider, email_key, _ = _get_active_email_provider()
     services = {
         "postgresql": db_status,
         "groq": ext["groq"],
         "anthropic": ext["anthropic"],
         "whatsapp": ext["whatsapp"],
         "n8n": ext["n8n"],
+        "email": f"configured:{email_provider}" if (email_provider and email_key) else "sandbox_log",
     }
 
     return {
@@ -2001,6 +2286,8 @@ def health(force: bool = Query(default=False), db: Session = Depends(get_db)):
         "groq_configured": ext["groq"] == "connected",
         "anthropic_configured": ext["anthropic"] == "connected",
         "whatsapp_configured": ext["whatsapp"] == "connected",
+        "email_configured": bool(email_provider and email_key),
+        "email_provider": email_provider or "none",
         "services": services,
         "cache_ttl_seconds": HEALTH_CACHE_TTL_SECONDS,
         "cached": ext["cached"],
@@ -2135,10 +2422,12 @@ def obtener_estado_ficha(task_id: uuid.UUID, db: Session = Depends(get_db)):
             except Exception:
                 continue
 
+    tutor_obj = db.query(TutorDB).filter(TutorDB.id == fiche.tutor_id).first() if fiche.tutor_id else None
     return {
         "id": str(fiche.id),
         "cita_id": fiche.cita_id,
         "tutor_id": fiche.tutor_id,
+        "tutor_email": tutor_obj.email if tutor_obj else json_est.get("tutor_email", ""),
         "paciente_id": fiche.paciente_id,
         "estado_procesamiento": fiche.estado_procesamiento,
         "texto_transcrito_original": fiche.texto_transcrito_original,
@@ -2197,16 +2486,23 @@ def confirmar_y_enviar_ficha(
     # 1. Sincronización Relacional: Tutor (Upsert)
     clean_phone = payload.tutor_telefono.strip()
     clean_tutor_name = payload.tutor_nombre.strip() if payload.tutor_nombre else "Por definir"
+    clean_tutor_email = _extract_valid_email(payload.tutor_email)
 
     tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
     if not tutor:
-        tutor = TutorDB(nombre=clean_tutor_name, telefono=clean_phone)
+        tutor = TutorDB(nombre=clean_tutor_name, telefono=clean_phone, email=clean_tutor_email)
         db.add(tutor)
         db.commit()
         db.refresh(tutor)
     else:
+        changed_tutor = False
         if clean_tutor_name != "Por definir" and tutor.nombre != clean_tutor_name:
             tutor.nombre = clean_tutor_name
+            changed_tutor = True
+        if clean_tutor_email and tutor.email != clean_tutor_email:
+            tutor.email = clean_tutor_email
+            changed_tutor = True
+        if changed_tutor:
             db.commit()
 
     now = datetime.datetime.utcnow()
@@ -2302,6 +2598,14 @@ def confirmar_y_enviar_ficha(
         consent_ok=consent_ok,
         now_utc=now,
     )
+    email_doc_status = _dispatch_clinical_documents_email_on_confirm(
+        db=db,
+        fiche=fiche,
+        tutor=tutor,
+        paciente=paciente,
+        clinica_slug=clinica_slug_ficha,
+        consent_ok=consent_ok,
+    )
     n8n_dispatched, n8n_error = dispatch_fiche_to_n8n(db, fiche)
     db.commit()
     db.refresh(fiche)
@@ -2311,8 +2615,10 @@ def confirmar_y_enviar_ficha(
         "paciente_id": paciente.id,
         "paciente_nombre": paciente.nombre,
         "tutor_nombre": tutor.nombre,
+        "tutor_email": tutor.email,
         "recordatorios_count": len(recordatorios_creados),
         "receta_wa_status": receta_wa_status,
+        "email_doc_status": email_doc_status,
     })
 
     if receta_wa_status == "SENT_AUTO_24H":
@@ -2325,6 +2631,8 @@ def confirmar_y_enviar_ficha(
         message = "Ficha guardada. El tutor no autorizó WhatsApp: entrega la receta por otro canal."
     else:
         message = "Ficha médica guardada. Descarga la Receta PDF o compártela vía WhatsApp."
+    if email_doc_status == "EMAIL_SENT":
+        message += " Documentos y PDF enviados al correo del tutor."
 
     return {
         "status": "success",
@@ -2332,12 +2640,14 @@ def confirmar_y_enviar_ficha(
         "fiche_id": str(fiche.id),
         "estado_procesamiento": fiche.estado_procesamiento,
         "tutor_id": tutor.id,
+        "tutor_email": tutor.email,
         "paciente_id": paciente.id,
         "n8n_dispatched": n8n_dispatched,
         "n8n_detail": n8n_error,
         "receta_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta-pdf",
         "receta_bin_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta.pdf",
         "receta_wa_status": receta_wa_status,
+        "email_doc_status": email_doc_status,
         "recordatorios_creados": recordatorios_creados,
         "message": message
     }
@@ -2574,7 +2884,8 @@ def listar_citas_con_contexto(db: Session = Depends(get_db)):
             "cargado_por": sint.get("cargado_por", "AGENDA"),
             "tutor_id": tut.id if tut else None,
             "tutor_nombre": tut.nombre if tut else "Por definir",
-            "tutor_telefono": tut.telefono if tut else ""
+            "tutor_telefono": tut.telefono if tut else "",
+            "tutor_email": tut.email if tut else ""
         })
     return result
 
@@ -6811,6 +7122,7 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
     incoming_phone_id: str,
     metodo_confirmado: str,
     gps_note: str = "",
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> List[Dict[str, Any]]:
     """Marca la cita como CONFIRMED/PAID y despacha el mensaje final de confirmación."""
     ahora = datetime.datetime.utcnow()
@@ -6852,21 +7164,40 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
         profile_name=profile_name,
         now_utc=ahora,
     )
+    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first() if cita else None
+    has_tutor_email = bool(tutor and _extract_valid_email(tutor.email))
+    rem_chile_str = _utc_to_chile_str(scheduled_rem.proximo_envio_utc) if (scheduled_rem and scheduled_rem.estado == "PENDIENTE") else None
+
+    if has_tutor_email and cita:
+        _send_cita_confirmed_email(
+            db=db,
+            cita=cita,
+            tutor=tutor,
+            paciente=paciente,
+            clinica_slug=clinica_slug,
+            rem_chile_str=rem_chile_str,
+        )
+        session_row.current_step = "MAIN_MENU"
+        ctx.pop("pending_email_cita_id", None)
+    else:
+        session_row.current_step = "AWAITING_TUTOR_EMAIL"
+        if cita:
+            ctx["pending_email_cita_id"] = cita.id
+
     session_row.context_json = dict(ctx)
-    session_row.current_step = "MAIN_MENU"
     session_row.updated_at = ahora
     db.commit()
 
-    if scheduled_rem and scheduled_rem.estado == "PENDIENTE":
-        rem_chile = _utc_to_chile_str(scheduled_rem.proximo_envio_utc)
+    if rem_chile_str:
         rem_line = (
-            f"🔔 Recordatorio programado para el *{rem_chile} hrs* "
-            "(automático a $0 si estás dentro de la ventana de 24h; si pasa el plazo, la doctora te escribirá directo) y tu Receta Médica Oficial al finalizar."
+            f"🔔 Recordatorio programado para el *{rem_chile_str} hrs* "
+            "(automático a $0 si estás dentro de la ventana de 24h; si pasa el plazo, te llegará por correo/WhatsApp) y tu Receta Médica Oficial al finalizar."
         )
     else:
-        rem_line = "🔔 Al finalizar tu atención recibirás tu Receta Médica Oficial aquí mismo en el chat."
+        rem_line = "🔔 Al finalizar tu atención recibirás tu Receta Médica Oficial aquí mismo y por correo."
 
-    return [
+    dispatches = [
         send_whatsapp_cloud_message(
             raw_from,
             {
@@ -6902,6 +7233,54 @@ def _finalize_whatsapp_cita_confirmation_and_dispatch(
             incoming_phone_number_id=incoming_phone_id,
         )
     ]
+
+    if not has_tutor_email:
+        email_prompt_msg = {
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "header": {"type": "text", "text": "📧 Tu correo para documentos $0"},
+                "body": {
+                    "text": (
+                        "¿A qué *correo electrónico* te enviamos tus recetas PDF, órdenes de exámenes, certificados y recordatorios futuros?\n\n"
+                        "Escríbelo aquí _(ej: nombre@correo.cl)_ o toca *⏭️ Omitir por ahora*:"
+                    )[:1020]
+                },
+                "footer": {"text": "Respaldo gratuito • Ley N° 21.719"},
+                "action": {
+                    "buttons": [
+                        {"type": "reply", "reply": {"id": "SKIP_EMAIL_CAPTURE", "title": "⏭️ Omitir por ahora"}},
+                    ]
+                },
+            },
+        }
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _send_delayed_whatsapp_message,
+                raw_from,
+                email_prompt_msg,
+                tenant_cfg,
+                incoming_phone_id,
+                1.8,
+            )
+            dispatches.append(
+                {
+                    "dispatched_to_meta": True,
+                    "scheduled_after_seconds": 1.8,
+                    "clinica_slug": clinica_slug,
+                    "payload": email_prompt_msg,
+                }
+            )
+        else:
+            dispatches.append(
+                send_whatsapp_cloud_message(
+                    raw_from,
+                    email_prompt_msg,
+                    tenant_cfg=tenant_cfg,
+                    incoming_phone_number_id=incoming_phone_id,
+                )
+            )
+    return dispatches
 
 
 def build_wa_schedule_list_message(
@@ -7422,8 +7801,33 @@ def handle_meta_whatsapp_webhook(
                     tenant_cfg=tenant_for_rem,
                     incoming_phone_id=incoming_phone_id,
                     ahora=ahora,
+                    background_tasks=background_tasks,
                 )
                 outbound_dispatches.extend(gps_dispatches)
+                continue
+
+            if action_id == "SKIP_EMAIL_CAPTURE":
+                ctx.pop("pending_email_cita_id", None)
+                session_row.context_json = dict(ctx)
+                session_row.current_step = "MAIN_MENU"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        {
+                            "type": "text",
+                            "text": {
+                                "body": (
+                                    "👍 Perfecto, continuamos por aquí en WhatsApp.\n\n"
+                                    "Cuando quieras registrar tu correo para recibir documentos y recordatorios, solo escríbenos o indícalo en consulta."
+                                )
+                            },
+                        },
+                        tenant_cfg=tenant_for_rem,
+                        incoming_phone_number_id=incoming_phone_id,
+                    )
+                )
                 continue
 
             if (
@@ -8145,6 +8549,7 @@ def handle_meta_whatsapp_webhook(
                         tenant_cfg=tenant_cfg,
                         incoming_phone_id=incoming_phone_id,
                         metodo_confirmado=metodo_confirmado,
+                        background_tasks=background_tasks,
                     )
                 )
                 continue
@@ -8175,6 +8580,72 @@ def handle_meta_whatsapp_webhook(
                         incoming_phone_id=incoming_phone_id,
                         metodo_confirmado=metodo_confirmado,
                         gps_note=f"\n📍 *Dirección registrada:* {clean_addr}",
+                        background_tasks=background_tasks,
+                    )
+                )
+                continue
+
+            if step == "AWAITING_TUTOR_EMAIL" and user_text and not action_id and not lower_text.startswith("/"):
+                parsed_email = _extract_valid_email(user_text)
+                if parsed_email:
+                    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                    if tutor:
+                        tutor.email = parsed_email
+                        tutor.actualizado_at = ahora
+                    pending_email_cid = ctx.pop("pending_email_cita_id", None) or ctx.get("active_cita_id")
+                    cita_email = db.query(CitaDB).filter(CitaDB.id == pending_email_cid).first() if pending_email_cid else None
+                    pac_email = db.query(PacienteDB).filter(PacienteDB.id == cita_email.paciente_id).first() if cita_email else None
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "MAIN_MENU"
+                    session_row.updated_at = ahora
+                    db.commit()
+                    if cita_email and tutor:
+                        _send_cita_confirmed_email(
+                            db=db,
+                            cita=cita_email,
+                            tutor=tutor,
+                            paciente=pac_email,
+                            clinica_slug=clinica_slug,
+                        )
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        f"✅ *¡Correo registrado (`{parsed_email}`)!*\n\n"
+                                        f"Te enviamos el respaldo de tu reserva y por ahí recibirás también tus recetas PDF, órdenes de exámenes, certificados y recordatorios de *{tenant_cfg['nombre_doctora']}*."
+                                    )
+                                },
+                            },
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    continue
+                outbound_dispatches.append(
+                    send_whatsapp_cloud_message(
+                        raw_from,
+                        {
+                            "type": "interactive",
+                            "interactive": {
+                                "type": "button",
+                                "body": {
+                                    "text": (
+                                        "📧 No detectamos un correo válido.\n\n"
+                                        "Escríbelo en formato `nombre@correo.cl` o toca *⏭️ Omitir por ahora*:"
+                                    )
+                                },
+                                "action": {
+                                    "buttons": [
+                                        {"type": "reply", "reply": {"id": "SKIP_EMAIL_CAPTURE", "title": "⏭️ Omitir por ahora"}},
+                                    ]
+                                },
+                            },
+                        },
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_id,
                     )
                 )
                 continue
@@ -9086,6 +9557,8 @@ def _serialize_reminder(rem: ClinicalReminderDB, within_24h: bool = False) -> Di
         "estado": rem.estado,
         "delivery_mode": rem.delivery_mode,
         "within_24h": within_24h,
+        "email_enviado_chile": _utc_to_chile_str(rem.email_enviado_at),
+        "canal_email_status": rem.canal_email_status,
         "wa_me_url": _build_reminder_wa_me_url(rem, tenant_cfg),
         "ultimo_envio_chile": _utc_to_chile_str(rem.ultimo_envio_utc),
         "ultima_confirmacion_chile": _utc_to_chile_str(rem.ultima_confirmacion_tutor_utc),
@@ -9343,6 +9816,12 @@ def _dispatch_single_clinical_reminder(
 
     within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
     if not within_24h:
+        tutor_ref = db.query(TutorDB).filter(TutorDB.id == rem.tutor_id).first() if rem.tutor_id else db.query(TutorDB).filter(TutorDB.telefono == rem.tutor_telefono).first()
+        if tutor_ref and _extract_valid_email(tutor_ref.email) and not rem.email_enviado_at:
+            email_res = _send_clinical_reminder_email(db, rem, tutor_ref)
+            rem.canal_email_status = str(email_res.get("mode") or "EMAIL_SANDBOX_LOG")[:40]
+            if email_res.get("sent"):
+                rem.email_enviado_at = now_utc
         rem.estado = "ESPERANDO_MANUAL"
         rem.delivery_mode = "MANUAL_BANDEJA"
         rem.updated_at = now_utc
@@ -9810,6 +10289,7 @@ def handle_whatsapp_location_message(
     tenant_cfg: Dict[str, Any],
     incoming_phone_id: str,
     ahora: datetime.datetime,
+    background_tasks: Optional[BackgroundTasks] = None,
 ) -> List[Dict[str, Any]]:
     """Guarda el pin GPS enviado por el tutor en su cita activa/reciente y genera enlaces Waze/Maps."""
     lat = loc_obj.get("latitude")
@@ -9873,6 +10353,7 @@ def handle_whatsapp_location_message(
             incoming_phone_id=incoming_phone_id,
             metodo_confirmado=metodo_confirmado,
             gps_note="\n📍 *Ubicación GPS guardada* para llegar directo en Waze / Google Maps.",
+            background_tasks=background_tasks,
         )
 
     pago_nota = (
@@ -10138,9 +10619,16 @@ def _build_receta_medica_pdf_bytes(
     cur_y = 640
     cur_y = _draw_wrapped_block("DIAGNOSTICO PRESUNTIVO / MOTIVO CLINICO", diagnostico, cur_y, max_lines=4)
     if resumen:
-        cur_y = _draw_wrapped_block("EXPLICACION AMIGABLE PARA EL TUTOR", resumen, cur_y, max_lines=5)
-    cur_y = _draw_wrapped_block("Rp. / PLAN TERAPEUTICO Y RECETA MEDICA", plan, cur_y, max_lines=10)
-    cur_y = _draw_wrapped_block("PROXIMOS PASOS Y CONTROL", proximos, cur_y, max_lines=4)
+        cur_y = _draw_wrapped_block("EXPLICACION AMIGABLE PARA EL TUTOR", resumen, cur_y, max_lines=4)
+    cur_y = _draw_wrapped_block("Rp. / PLAN TERAPEUTICO Y RECETA MEDICA", plan, cur_y, max_lines=8)
+    orden_ex = str(json_data.get("orden_examenes") or "").strip()
+    cert_rec = str(json_data.get("certificado_o_recomendaciones") or "").strip()
+    if orden_ex and cur_y > 240:
+        cur_y = _draw_wrapped_block("ORDEN DE EXAMENES SOLICITADOS", orden_ex, cur_y, max_lines=3)
+    if cert_rec and cur_y > 230:
+        cur_y = _draw_wrapped_block("CERTIFICADO / RECOMENDACIONES", cert_rec, cur_y, max_lines=3)
+    if cur_y > 195:
+        cur_y = _draw_wrapped_block("PROXIMOS PASOS Y CONTROL", proximos, cur_y, max_lines=4)
 
     # Embedded handwritten signature image if configured
     sig_img = _open_signature_pil_image(marca.firma_base64 if marca else None)
