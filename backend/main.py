@@ -5624,6 +5624,43 @@ def format_bank_transfer_block(tenant_cfg: Dict[str, Any]) -> str:
     )
 
 
+def _sanitize_wa_payload_limits(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Garantiza límites oficiales de Meta Cloud API en mensajes interactivos (evita error 131009)."""
+    inter = body.get("interactive")
+    if not isinstance(inter, dict):
+        return body
+    header = inter.get("header")
+    if isinstance(header, dict) and header.get("type") == "text" and isinstance(header.get("text"), str):
+        header["text"] = header["text"][:60]
+    msg_body = inter.get("body")
+    if isinstance(msg_body, dict) and isinstance(msg_body.get("text"), str):
+        msg_body["text"] = msg_body["text"][:1024]
+    footer = inter.get("footer")
+    if isinstance(footer, dict) and isinstance(footer.get("text"), str):
+        footer["text"] = footer["text"][:60]
+    action = inter.get("action")
+    if isinstance(action, dict):
+        if isinstance(action.get("button"), str):
+            action["button"] = action["button"][:20]
+        for btn in action.get("buttons") or []:
+            rep = btn.get("reply") if isinstance(btn, dict) else None
+            if isinstance(rep, dict) and isinstance(rep.get("title"), str):
+                rep["title"] = rep["title"][:20]
+        for sec in action.get("sections") or []:
+            if not isinstance(sec, dict):
+                continue
+            if isinstance(sec.get("title"), str):
+                sec["title"] = sec["title"][:24]
+            for row in sec.get("rows") or []:
+                if not isinstance(row, dict):
+                    continue
+                if isinstance(row.get("title"), str):
+                    row["title"] = row["title"][:24]
+                if isinstance(row.get("description"), str):
+                    row["description"] = row["description"][:72]
+    return body
+
+
 def send_whatsapp_cloud_message(
     recipient_phone: str,
     message_payload: Dict[str, Any],
@@ -5645,12 +5682,12 @@ def send_whatsapp_cloud_message(
     )
     effective_token = active_tenant.get("access_token") or env_token
 
-    body = {
+    body = _sanitize_wa_payload_limits({
         "messaging_product": "whatsapp",
         "recipient_type": "individual",
         "to": clean_to,
         **message_payload
-    }
+    })
 
     if not effective_token or not effective_phone_id:
         logger.info(
@@ -6586,7 +6623,7 @@ def build_wa_species_list_message(
                 "text": f"Selecciona la especie de *{pet_name}* atendida por *{t['nombre_doctora']}*:"
             },
             "footer": {
-                "text": f"{t['nombre_doctora'][:40]} • Atención Especializada"
+                "text": f"{t['nombre_doctora'][:34]} • Especializada"[:60]
             },
             "action": {
                 "button": "Elegir Especie",

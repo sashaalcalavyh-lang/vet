@@ -154,6 +154,15 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
                 self.assertLessEqual(len(row["title"]), 24)
                 self.assertLessEqual(len(row["description"]), 72)
 
+    def test_species_list_and_payload_sanitizer_with_long_doctor_name(self):
+        """Nombres largos de doctora no deben exceder 60 caracteres en footer ni romper Meta API."""
+        long_tenant = dict(m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+        long_tenant["nombre_doctora"] = "Dra. Daniela Alcázar - Atención Veterinaria a Domicilio y Telemedicina"
+        species_msg = m.build_wa_species_list_message("TRIAGE_ESP", "Igor", long_tenant)
+        sanitized = m._sanitize_wa_payload_limits({"type": "interactive", **species_msg})
+        self.assertLessEqual(len(sanitized["interactive"]["footer"]["text"]), 60)
+        self.assertLessEqual(len(sanitized["interactive"]["header"]["text"]), 60)
+
 
 if __name__ == "__main__":
     unittest.main()
