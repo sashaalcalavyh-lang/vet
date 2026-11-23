@@ -176,6 +176,68 @@ class TestWhatsAppWelcomeAndMedia(unittest.TestCase):
         )
         self.assertTrue(m._cita_has_payment_receipt(cita_with_media, {}, 16))
 
+    def test_domicilio_location_finalizes_confirmation_without_early_request(self):
+        """La ubicación GPS pedida tras validar comprobante cierra el estado y envía la confirmación final."""
+        t = m.WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+        cita = m.CitaDB(
+            id=16,
+            paciente_id=1,
+            motivo="Control",
+            modalidad="DOMICILIO",
+            ventana_horaria="Tarde (15:00-19:00)",
+            monto_clp=25000,
+            sintomas_triaje={"gps_ubicacion": {"latitude": -33.42, "longitude": -70.61}},
+        )
+        session = m.WhatsAppSessionDB(
+            telefono="+56958083908",
+            current_step="AWAITING_DOMICILIO_LOCATION",
+            context_json={
+                "pending_confirm_cita_id": 16,
+                "pending_confirm_metodo": "COMPROBANTE_FOTO_WHATSAPP",
+                "receipt_received_for_cita_id": 16,
+            },
+        )
+
+        class DummyDB:
+            def commit(self):
+                pass
+
+            def refresh(self, obj):
+                pass
+
+        with (
+            patch.object(m, "broadcast_clinical_event"),
+            patch.object(
+                m,
+                "send_whatsapp_cloud_message",
+                side_effect=lambda to, payload, **kw: {"dispatched_to_meta": True, "payload": payload},
+            ),
+        ):
+            dispatches = m._finalize_whatsapp_cita_confirmation_and_dispatch(
+                db=DummyDB(),
+                cita=cita,
+                raw_from="56958083908",
+                clean_phone="+56958083908",
+                profile_name="Sasha",
+                clinica_slug="dra-daniela-alcazar",
+                session_row=session,
+                ctx=session.context_json,
+                tenant_cfg=t,
+                incoming_phone_id="",
+                metodo_confirmado="COMPROBANTE_FOTO_WHATSAPP",
+                gps_note="\n📍 *Ubicación GPS guardada*",
+            )
+
+        self.assertTrue(cita.confirmada)
+        self.assertTrue(cita.pagado)
+        self.assertEqual(cita.estado_reserva, "CONFIRMED")
+        self.assertEqual(session.current_step, "MAIN_MENU")
+        self.assertNotIn("pending_confirm_cita_id", session.context_json)
+        self.assertEqual(
+            dispatches[0]["payload"]["interactive"]["header"]["text"],
+            "✅ ¡Transferencia y Cita Confirmadas!",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6680,6 +6680,95 @@ def _cita_has_payment_receipt(
     return bool(triaje.get("comprobante_media_id") or triaje.get("comprobante_recibido_at"))
 
 
+def _finalize_whatsapp_cita_confirmation_and_dispatch(
+    db: Session,
+    cita: Optional[CitaDB],
+    raw_from: str,
+    clean_phone: str,
+    profile_name: str,
+    clinica_slug: str,
+    session_row: WhatsAppSessionDB,
+    ctx: Dict[str, Any],
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+    metodo_confirmado: str,
+    gps_note: str = "",
+) -> List[Dict[str, Any]]:
+    """Marca la cita como CONFIRMED/PAID y despacha el mensaje final de confirmación."""
+    ahora = datetime.datetime.utcnow()
+    ctx.pop("awaiting_receipt_for_cita_id", None)
+    ctx.pop("receipt_received_for_cita_id", None)
+    ctx.pop("pending_confirm_cita_id", None)
+    ctx.pop("pending_confirm_metodo", None)
+
+    if cita:
+        cita.estado_reserva = "CONFIRMED"
+        cita.estado_cita = "CONFIRMED"
+        cita.confirmada = True
+        cita.pagado = True
+        cita.pago_estado = "PAID_GATEWAY"
+        cita.pago_metodo = metodo_confirmado
+        db.commit()
+        db.refresh(cita)
+
+        broadcast_clinical_event(
+            "WHATSAPP_NATIVE_APPOINTMENT_CONFIRMED",
+            {
+                "cita_id": cita.id,
+                "clinica_slug": clinica_slug,
+                "nombre_doctora": tenant_cfg["nombre_doctora"],
+                "tutor_nombre": profile_name,
+                "tutor_telefono": clean_phone,
+                "modalidad": cita.modalidad,
+                "ventana_horaria": cita.ventana_horaria,
+                "monto_clp": cita.monto_clp,
+                "metodo_pago": metodo_confirmado,
+            },
+        )
+
+    session_row.context_json = dict(ctx)
+    session_row.current_step = "MAIN_MENU"
+    session_row.updated_at = ahora
+    db.commit()
+
+    return [
+        send_whatsapp_cloud_message(
+            raw_from,
+            {
+                "type": "interactive",
+                "interactive": {
+                    "type": "button",
+                    "header": {
+                        "type": "text",
+                        "text": "✅ ¡Transferencia y Cita Confirmadas!",
+                    },
+                    "body": {
+                        "text": (
+                            f"Excelente *{profile_name}*, hemos registrado tu confirmación de pago para la consulta `#{cita.id if cita else ''}` "
+                            f"en modalidad *{cita.modalidad if cita else 'DOMICILIO'}* ({cita.ventana_horaria if cita else 'Horario confirmado'}) "
+                            f"con *{tenant_cfg['nombre_doctora']}*."
+                            f"{gps_note}\n\n"
+                            "🔔 Recibirás en este mismo chat tu recordatorio automático 24h antes y tu Receta Médica Oficial al finalizar la consulta."
+                        )[:1020]
+                    },
+                    "footer": {
+                        "text": f"{tenant_cfg['nombre_doctora'][:40]} • Cita Confirmada",
+                    },
+                    "action": {
+                        "buttons": [
+                            {"type": "reply", "reply": {"id": "BTN_HISTORIAL_24_7", "title": "📋 Mi Carné 24/7"}},
+                            {"type": "reply", "reply": {"id": "BTN_MEMBRESIA_8990", "title": "💖 Ver Membresía"}},
+                            {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}},
+                        ]
+                    },
+                },
+            },
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_id,
+        )
+    ]
+
+
 def build_wa_schedule_list_message(
     slots_data: Dict[str, Any],
     modalidad: str,
@@ -7883,72 +7972,74 @@ def handle_meta_whatsapp_webhook(
                     continue
 
                 metodo_confirmado = "COMPROBANTE_FOTO_WHATSAPP" if has_receipt else "TRANSFERENCIA_CONFIRMADA_WHATSAPP"
-                ctx.pop("awaiting_receipt_for_cita_id", None)
-                ctx.pop("receipt_received_for_cita_id", None)
+                modalidad_cita = (
+                    (cita.modalidad if cita and cita.modalidad else None)
+                    or ctx.get("triage_modalidad")
+                    or "DOMICILIO"
+                ).upper()
+                triaje_actual = cita.sintomas_triaje if (cita and isinstance(cita.sintomas_triaje, dict)) else {}
+                tiene_ubicacion = bool(triaje_actual.get("gps_ubicacion") or triaje_actual.get("direccion_domicilio_texto"))
 
-                if cita:
-                    cita.estado_reserva = "CONFIRMED"
-                    cita.estado_cita = "CONFIRMED"
-                    cita.confirmada = True
-                    cita.pagado = True
-                    cita.pago_estado = "PAID_GATEWAY"
-                    cita.pago_metodo = metodo_confirmado
+                if modalidad_cita == "DOMICILIO" and not tiene_ubicacion:
+                    ctx["pending_confirm_cita_id"] = effective_cita_id
+                    ctx["pending_confirm_metodo"] = metodo_confirmado
+                    session_row.context_json = dict(ctx)
+                    session_row.current_step = "AWAITING_DOMICILIO_LOCATION"
+                    session_row.updated_at = ahora
                     db.commit()
-                    db.refresh(cita)
-
-                    broadcast_clinical_event(
-                        "WHATSAPP_NATIVE_APPOINTMENT_CONFIRMED",
-                        {
-                            "cita_id": cita.id,
-                            "clinica_slug": clinica_slug,
-                            "nombre_doctora": tenant_cfg["nombre_doctora"],
-                            "tutor_nombre": profile_name,
-                            "tutor_telefono": clean_phone,
-                            "modalidad": cita.modalidad,
-                            "ventana_horaria": cita.ventana_horaria,
-                            "monto_clp": cita.monto_clp,
-                            "metodo_pago": metodo_confirmado
-                        }
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            build_wa_location_request_message(tenant_cfg),
+                            tenant_cfg=tenant_cfg,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
                     )
+                    continue
 
-                session_row.context_json = dict(ctx)
-                session_row.current_step = "MAIN_MENU"
-                session_row.updated_at = ahora
-                db.commit()
-
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        {
-                            "type": "interactive",
-                            "interactive": {
-                                "type": "button",
-                                "header": {
-                                    "type": "text",
-                                    "text": "✅ ¡Transferencia y Cita Confirmadas!"
-                                },
-                                "body": {
-                                    "text": (
-                                        f"Excelente *{profile_name}*, hemos registrado tu confirmación de pago para la consulta `#{cita.id if cita else ''}` "
-                                        f"en modalidad *{cita.modalidad if cita else 'DOMICILIO'}* ({cita.ventana_horaria if cita else 'Horario confirmado'}) "
-                                        f"con *{tenant_cfg['nombre_doctora']}*.\n\n"
-                                        "🔔 Recibirás en este mismo chat tu recordatorio automático 24h antes y tu Receta Médica Oficial al finalizar la consulta."
-                                    )
-                                },
-                                "footer": {
-                                    "text": f"{tenant_cfg['nombre_doctora'][:40]} • Cita Confirmada"
-                                },
-                                "action": {
-                                    "buttons": [
-                                        {"type": "reply", "reply": {"id": "BTN_HISTORIAL_24_7", "title": "📋 Mi Carné 24/7"}},
-                                        {"type": "reply", "reply": {"id": "BTN_MEMBRESIA_8990", "title": "💖 Ver Membresía"}},
-                                        {"type": "reply", "reply": {"id": "BTN_MENU_PRINCIPAL", "title": "⬅️ Menú Principal"}}
-                                    ]
-                                }
-                            }
-                        },
+                outbound_dispatches.extend(
+                    _finalize_whatsapp_cita_confirmation_and_dispatch(
+                        db=db,
+                        cita=cita,
+                        raw_from=raw_from,
+                        clean_phone=clean_phone,
+                        profile_name=profile_name,
+                        clinica_slug=clinica_slug,
+                        session_row=session_row,
+                        ctx=ctx,
                         tenant_cfg=tenant_cfg,
-                        incoming_phone_number_id=incoming_phone_id
+                        incoming_phone_id=incoming_phone_id,
+                        metodo_confirmado=metodo_confirmado,
+                    )
+                )
+                continue
+
+            if step == "AWAITING_DOMICILIO_LOCATION" and user_text and not action_id and not lower_text.startswith("/"):
+                pending_cid = ctx.get("pending_confirm_cita_id") or ctx.get("active_cita_id")
+                cita = db.query(CitaDB).filter(CitaDB.id == pending_cid).first() if pending_cid else None
+                tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+                clean_addr = user_text.strip()[:250]
+                if tutor:
+                    tutor.direccion = clean_addr
+                if cita:
+                    triaje_meta = dict(cita.sintomas_triaje) if isinstance(cita.sintomas_triaje, dict) else {}
+                    triaje_meta["direccion_domicilio_texto"] = clean_addr
+                    cita.sintomas_triaje = triaje_meta
+                metodo_confirmado = ctx.get("pending_confirm_metodo") or "COMPROBANTE_FOTO_WHATSAPP"
+                outbound_dispatches.extend(
+                    _finalize_whatsapp_cita_confirmation_and_dispatch(
+                        db=db,
+                        cita=cita,
+                        raw_from=raw_from,
+                        clean_phone=clean_phone,
+                        profile_name=profile_name,
+                        clinica_slug=clinica_slug,
+                        session_row=session_row,
+                        ctx=ctx,
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_id=incoming_phone_id,
+                        metodo_confirmado=metodo_confirmado,
+                        gps_note=f"\n📍 *Dirección registrada:* {clean_addr}",
                     )
                 )
                 continue
@@ -8495,34 +8586,6 @@ def handle_meta_whatsapp_webhook(
                         incoming_phone_number_id=incoming_phone_id
                     )
                 )
-                if modalidad == "DOMICILIO":
-                    loc_req_msg = build_wa_location_request_message(tenant_cfg)
-                    if background_tasks is not None:
-                        background_tasks.add_task(
-                            _send_delayed_whatsapp_message,
-                            raw_from,
-                            loc_req_msg,
-                            tenant_cfg,
-                            incoming_phone_id,
-                            1.8,
-                        )
-                        outbound_dispatches.append(
-                            {
-                                "dispatched_to_meta": True,
-                                "scheduled_after_seconds": 1.8,
-                                "clinica_slug": clinica_slug,
-                                "payload": loc_req_msg,
-                            }
-                        )
-                    else:
-                        outbound_dispatches.append(
-                            send_whatsapp_cloud_message(
-                                raw_from,
-                                loc_req_msg,
-                                tenant_cfg=tenant_cfg,
-                                incoming_phone_number_id=incoming_phone_id,
-                            )
-                        )
                 continue
 
             # Fallback amigable: mostrar Menú Principal Interactivo de la doctora activa
@@ -9577,9 +9640,10 @@ def build_wa_location_request_message(tenant_cfg: Optional[Dict[str, Any]] = Non
             "type": "location_request_message",
             "body": {
                 "text": (
-                    f"📍 *Visita a Domicilio — {t['nombre_doctora']}*\n\n"
-                    "Si estás en parcela, condominio o quieres facilitar la llegada, toca *Enviar ubicación* abajo "
-                    "para que el mapa se abra directo en Waze / Google Maps 👇"
+                    f"📍 *Último paso: tu ubicación — {t['nombre_doctora']}*\n\n"
+                    "Para confirmar tu visita a domicilio, toca *Enviar ubicación* abajo "
+                    "para que el mapa abra directo en Waze / Google Maps 👇\n"
+                    "_(O escribe tu dirección exacta en el chat)_"
                 )[:1020]
             },
             "action": {"name": "send_location"},
@@ -9640,7 +9704,7 @@ def handle_whatsapp_location_message(
     if tutor and (loc_addr or not tutor.direccion):
         tutor.direccion = loc_addr or f"GPS {lat_f:.5f}, {lon_f:.5f}"
 
-    active_cita_id = ctx.get("active_cita_id")
+    active_cita_id = ctx.get("pending_confirm_cita_id") or ctx.get("active_cita_id")
     cita = db.query(CitaDB).filter(CitaDB.id == active_cita_id).first() if active_cita_id else None
     if not cita and tutor:
         cita = (
@@ -9658,6 +9722,23 @@ def handle_whatsapp_location_message(
     session_row.context_json = dict(ctx)
     session_row.updated_at = ahora
     db.commit()
+
+    if step == "AWAITING_DOMICILIO_LOCATION" or ctx.get("pending_confirm_cita_id"):
+        metodo_confirmado = ctx.get("pending_confirm_metodo") or "COMPROBANTE_FOTO_WHATSAPP"
+        return _finalize_whatsapp_cita_confirmation_and_dispatch(
+            db=db,
+            cita=cita,
+            raw_from=raw_from,
+            clean_phone=clean_phone,
+            profile_name=session_row.profile_name or (tutor.nombre if tutor else "Tutor(a)"),
+            clinica_slug=tenant_cfg["clinica_slug"],
+            session_row=session_row,
+            ctx=ctx,
+            tenant_cfg=tenant_cfg,
+            incoming_phone_id=incoming_phone_id,
+            metodo_confirmado=metodo_confirmado,
+            gps_note="\n📍 *Ubicación GPS guardada* para llegar directo en Waze / Google Maps.",
+        )
 
     pago_nota = (
         "\n\nCuando realices tu transferencia, toca *✅ Ya transferí* arriba o envía la foto del comprobante."
