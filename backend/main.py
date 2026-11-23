@@ -5671,6 +5671,10 @@ def send_whatsapp_cloud_message(
     try:
         with httpx.Client(timeout=12.0) as client:
             resp = client.post(url, headers=headers, json=body)
+            if resp.status_code in (200, 201):
+                logger.info(f"[WhatsApp Cloud API] Sent {body.get('type')} -> {clean_to} ({resp.status_code})")
+            else:
+                logger.error(f"[WhatsApp Cloud API] Failed {body.get('type')} -> {clean_to} ({resp.status_code}): {resp.text[:400]}")
             return {
                 "dispatched_to_meta": resp.status_code in (200, 201),
                 "status_code": resp.status_code,
@@ -5790,17 +5794,76 @@ def build_wa_main_menu_for_session(
     )
 
 
+_WA_BANNER_MEDIA_CACHE: Dict[str, str] = {}
+
+
+def _get_or_upload_wa_banner_media_id(
+    clinica_slug: str,
+    db: Optional[Session] = None,
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    incoming_phone_number_id: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Sube el banner PNG (RGB) directo a Meta `/media` y cachea el `media_id` en memoria
+    para que el envío del banner sea instantáneo y sin demoras ni fallos de descarga externa.
+    """
+    active_tenant = tenant_cfg or WHATSAPP_VET_TENANTS.get(clinica_slug) or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    env_phone_id, env_token = _get_active_whatsapp_credentials()
+    effective_phone_id = active_tenant.get("phone_number_id") or incoming_phone_number_id or env_phone_id
+    effective_token = active_tenant.get("access_token") or env_token
+    if not effective_phone_id or not effective_token:
+        return None
+
+    banner_b64 = get_tenant_flow_banner(clinica_slug, db=db)
+    if not banner_b64:
+        return None
+
+    import hashlib, io
+    from PIL import Image
+    digest = hashlib.sha256(banner_b64.encode("ascii", errors="ignore")).hexdigest()[:16]
+    cache_key = f"{effective_phone_id}:{clinica_slug}:{digest}"
+    if cache_key in _WA_BANNER_MEDIA_CACHE:
+        return _WA_BANNER_MEDIA_CACHE[cache_key]
+
+    try:
+        raw_bytes = base64.b64decode(banner_b64)
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        png_bytes = buf.getvalue()
+        url = f"https://graph.facebook.com/{WHATSAPP_GRAPH_VERSION}/{effective_phone_id}/media"
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                url,
+                headers={"Authorization": f"Bearer {effective_token}"},
+                data={"messaging_product": "whatsapp", "type": "image/png"},
+                files={"file": (f"{clinica_slug}_banner.png", png_bytes, "image/png")},
+            )
+        if resp.status_code in (200, 201):
+            media_id = str((resp.json() or {}).get("id") or "").strip()
+            if media_id:
+                _WA_BANNER_MEDIA_CACHE[cache_key] = media_id
+                logger.info(f"[WhatsApp Media] Banner subido para {clinica_slug}: media_id={media_id}")
+                return media_id
+        logger.warning(f"[WhatsApp Media] Upload falló ({resp.status_code}): {resp.text[:300]}")
+    except Exception as exc:
+        logger.warning(f"[WhatsApp Media] Error subiendo banner {clinica_slug}: {exc}")
+    return None
+
+
 def build_wa_welcome_banner_image_message(
     profile_name: str = "Tutor(a)",
     tenant_cfg: Optional[Dict[str, Any]] = None,
     banner_url: Optional[str] = None,
+    banner_media_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Construye el Mensaje 1 de bienvenida: imagen del banner del doctor correspondiente
-    con saludo breve invitando a elegir abajo en la Lista Desplegable Interactiva.
+    (por `media_id` directo de Meta o fallback URL HTTPS) invitando a elegir abajo en la lista.
     """
+    clean_media_id = (banner_media_id or "").strip()
     clean_url = (banner_url or "").strip()
-    if not clean_url.startswith("https://"):
+    if not clean_media_id and not clean_url.startswith("https://"):
         return None
     t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
     saludo_emoji = "🌸" if "daniela" in (t.get("clinica_slug") or "") else "🐾"
@@ -5808,12 +5871,11 @@ def build_wa_welcome_banner_image_message(
         f"¡Hola *{profile_name}*! {saludo_emoji} Bienvenido(a) a *{t['nombre_doctora']}*.\n\n"
         "Aquí abajo puedes escoger lo que necesitas de forma más sencilla 👇"
     )[:1000]
+    image_obj: Dict[str, Any] = {"id": clean_media_id} if clean_media_id else {"link": clean_url}
+    image_obj["caption"] = caption
     return {
         "type": "image",
-        "image": {
-            "link": clean_url,
-            "caption": caption,
-        },
+        "image": image_obj,
     }
 
 
@@ -5952,21 +6014,45 @@ def dispatch_wa_welcome_sequence_for_session(
 
     if show_banner:
         banner_url = get_tenant_banner_url(clinica_slug, db=db, tenant_cfg=tenant_cfg)
+        banner_media_id = _get_or_upload_wa_banner_media_id(
+            clinica_slug=clinica_slug,
+            db=db,
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_number_id,
+        )
         banner_msg = build_wa_welcome_banner_image_message(
             profile_name=profile_name,
             tenant_cfg=tenant_cfg,
             banner_url=banner_url,
+            banner_media_id=banner_media_id,
         )
         if banner_msg:
             mark_welcome_banner_shown(session_ctx, clinica_slug, current_now)
-            dispatches.append(
-                send_whatsapp_cloud_message(
-                    raw_from,
-                    banner_msg,
-                    tenant_cfg=tenant_cfg,
-                    incoming_phone_number_id=incoming_phone_number_id,
-                )
+            banner_dispatch = send_whatsapp_cloud_message(
+                raw_from,
+                banner_msg,
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_number_id,
             )
+            # Si el media_id hubiera caducado en caché, reintentar con link HTTPS
+            if banner_media_id and not banner_dispatch.get("dispatched_to_meta") and banner_url:
+                for k in list(_WA_BANNER_MEDIA_CACHE.keys()):
+                    if f":{clinica_slug}:" in k:
+                        _WA_BANNER_MEDIA_CACHE.pop(k, None)
+                fallback_banner_msg = build_wa_welcome_banner_image_message(
+                    profile_name=profile_name,
+                    tenant_cfg=tenant_cfg,
+                    banner_url=banner_url,
+                    banner_media_id=None,
+                )
+                if fallback_banner_msg:
+                    banner_dispatch = send_whatsapp_cloud_message(
+                        raw_from,
+                        fallback_banner_msg,
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_number_id=incoming_phone_number_id,
+                    )
+            dispatches.append(banner_dispatch)
             if background_tasks is not None:
                 background_tasks.add_task(
                     _send_delayed_whatsapp_message,
@@ -5974,12 +6060,12 @@ def dispatch_wa_welcome_sequence_for_session(
                     list_msg,
                     tenant_cfg,
                     incoming_phone_number_id,
-                    2.5,
+                    4.0,
                 )
                 dispatches.append(
                     {
                         "dispatched_to_meta": True,
-                        "scheduled_after_seconds": 2.5,
+                        "scheduled_after_seconds": 4.0,
                         "clinica_slug": clinica_slug,
                         "payload": list_msg,
                     }
@@ -6596,6 +6682,13 @@ def handle_meta_whatsapp_webhook(
             incoming_phone_id = str(metadata.get("phone_number_id") or "")
             contacts = value.get("contacts") or []
             messages = value.get("messages") or []
+
+            for st in (value.get("statuses") or []):
+                st_val = st.get("status")
+                if st_val == "failed":
+                    logger.error(f"[WhatsApp Status FAILED] to={st.get('recipient_id')} id={st.get('id')} errors={st.get('errors')}")
+                else:
+                    logger.info(f"[WhatsApp Status] status={st_val} to={st.get('recipient_id')} id={st.get('id')}")
 
             if not messages:
                 continue
@@ -7928,7 +8021,7 @@ def _build_flow_screen_response(flow_body: Dict[str, Any], db: Session) -> Dict[
     return {"data": {"acknowledged": True}}
 
 
-@app.get("/api/v1/covet/whatsapp/banners/{slug}.png")
+@app.api_route("/api/v1/covet/whatsapp/banners/{slug}.png", methods=["GET", "HEAD"])
 def get_public_whatsapp_flow_banner_png(slug: str, db: Session = Depends(get_db)):
     """Sirve el banner PNG optimizado desde la base de datos o el repositorio estático."""
     banner_b64 = get_tenant_flow_banner(slug, db=db)
@@ -7945,7 +8038,7 @@ def get_public_whatsapp_flow_banner_png(slug: str, db: Session = Depends(get_db)
     )
 
 
-@app.get("/api/v1/covet/whatsapp/cards/{slug}/{step}.png")
+@app.api_route("/api/v1/covet/whatsapp/cards/{slug}/{step}.png", methods=["GET", "HEAD"])
 def get_public_whatsapp_step_card_png(slug: str, step: str, db: Session = Depends(get_db)):
     """
     Sirve la imagen PNG personalizada por paso (`membresia`, `cuidados-conejo`, `welcome`)
