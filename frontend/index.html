@@ -644,6 +644,10 @@
             <span class="tab-icon">📋</span>
             <span class="tab-label">Historial Fichas</span>
           </button>
+          <button class="tab-btn" id="tab-btn-educacion" data-tab="tab-educacion" role="tab" aria-selected="false">
+            <span class="tab-icon">🖼️</span>
+            <span class="tab-label">Láminas, Firma & Guías</span>
+          </button>
         </nav>
       </header>
 
@@ -1262,6 +1266,158 @@
                 <div class="skeleton-list-item"><div class="shimmer-bar" style="width: 48%; height: 18px;"></div><div class="shimmer-bar" style="width: 85%; height: 12px; margin-top: 10px;"></div><div class="shimmer-bar" style="width: 60%; height: 12px; margin-top: 6px;"></div></div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: LÁMINAS EDUCATIVAS, FIRMA MANUSCRITA, QR 24H Y GUÍAS -->
+        <section class="tab-pane hidden" id="tab-educacion" role="tabpanel">
+          <div class="dashboard-grid" style="margin-bottom: 1.25rem;">
+            <!-- Tarjeta 1: Pad de Firma Dibujada por Doctor -->
+            <section class="panel-card glass-panel">
+              <div class="panel-header">
+                <h2>✍️ Dibuja aquí tu Firma Clínica</h2>
+                <p>Se estampa automáticamente en tus Recetas PDF oficiales y Láminas Educativas generadas.</p>
+              </div>
+              <div class="clean-form">
+                <div class="form-group">
+                  <label for="vet-sig-registro">Registro Profesional / Título (ej: Colmevet N° 4521 · SAG)</label>
+                  <input type="text" id="vet-sig-registro" placeholder="Médico Veterinario · Colmevet / SAG">
+                </div>
+                <div class="form-group">
+                  <label>Dibuja con el mouse o con el dedo:</label>
+                  <div style="background:#ffffff; border:2px dashed rgba(233,30,99,0.45); border-radius:12px; padding:6px; text-align:center;">
+                    <canvas id="vet-signature-canvas" width="440" height="150"
+                      style="width:100%; max-width:440px; height:150px; touch-action:none; cursor:crosshair; display:block; margin:0 auto; background:#ffffff;"></canvas>
+                  </div>
+                  <div id="vet-saved-sig-preview-wrap" class="hidden" style="margin-top:0.5rem; font-size:0.82rem; color:var(--text-dim);">
+                    <span>Firma guardada actual:</span>
+                    <img id="vet-saved-sig-preview" src="" alt="Firma actual" style="max-height:42px; vertical-align:middle; background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #e2e8f0; margin-left:6px;">
+                  </div>
+                </div>
+                <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                  <button type="button" id="btn-clear-signature" class="btn-outline-small" style="padding:0.55rem 0.9rem;">🧹 Limpiar</button>
+                  <button type="button" id="btn-save-signature" class="btn-submit" style="flex:1;">💾 Guardar mi Firma en CoVet</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tarjeta 2: QR del Tutor (Ventana Gratis 24h) -->
+            <section class="panel-card glass-panel">
+              <div class="panel-header">
+                <h2>📲 Tu Código QR para Pacientes (Ventana 24h Gratis)</h2>
+                <p>Muéstralo al tutor en consulta presencial para que envíe "Hola" y reciba su Receta PDF y recordatorios automáticos a $0.</p>
+              </div>
+              <div style="text-align:center; padding:0.5rem 0;">
+                <img id="vet-qr-img" src="" alt="Código QR WhatsApp Doctora"
+                  style="width:200px; height:200px; border-radius:14px; border:2px solid rgba(233,30,99,0.28); background:#ffffff; padding:6px;">
+                <div style="margin-top:0.75rem; display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
+                  <a id="btn-download-vet-qr" href="#" download="QR_Consulta_CoVet.png" class="btn-action-primary" style="text-decoration:none; padding:0.5rem 0.9rem; font-size:0.86rem;">
+                    ⬇️ Descargar QR para Imprimir
+                  </a>
+                  <button type="button" id="btn-copy-vet-qr-link" class="btn-outline-small" style="padding:0.5rem 0.9rem;">
+                    🔗 Copiar Link WhatsApp
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="dashboard-grid" style="margin-bottom: 1.25rem;">
+            <!-- Tarjeta 3: Crear / Subir Lámina Educativa (Opción C: Ambos) -->
+            <section class="panel-card glass-panel">
+              <div class="panel-header">
+                <h2>🖼️ Biblioteca de Láminas Aprobadas</h2>
+                <p>Sube tu propia imagen o créala rápido con texto y tu firma para responder automático por WhatsApp.</p>
+              </div>
+              <form id="form-edu-card" class="clean-form" onsubmit="return false;">
+                <div class="form-group">
+                  <label for="edu-card-titulo">Título de la Lámina *</label>
+                  <input type="text" id="edu-card-titulo" required placeholder="Ej: ¿Qué puede comer tu conejo?">
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="edu-card-categoria">Categoría</label>
+                    <input type="text" id="edu-card-categoria" value="Cuidados" placeholder="Nutrición / Post-Vacuna">
+                  </div>
+                  <div class="form-group">
+                    <label for="edu-card-keywords">Palabras clave (separadas por coma) *</label>
+                    <input type="text" id="edu-card-keywords" required placeholder="comer conejo, heno, dieta, verdura">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="edu-card-bullets">Puntos clave (1 por línea — para generarla automático con tu firma)</label>
+                  <textarea id="edu-card-bullets" rows="4" placeholder="80% Heno fresco ilimitado&#10;15% Verduras de hoja verde&#10;EVITAR lechuga iceberg, pan y palta"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="edu-card-file">O sube tu propia imagen lista (PNG/JPG opcional):</label>
+                  <input type="file" id="edu-card-file" accept="image/png,image/jpeg,image/webp">
+                </div>
+                <button type="submit" id="btn-save-edu-card" class="btn-submit">💾 Guardar y Aprobar Lámina</button>
+              </form>
+              <div id="edu-cards-gallery" style="margin-top:1rem; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:0.75rem;"></div>
+            </section>
+
+            <!-- Tarjeta 4: Bloqueo Puntual por Paciente (Indicaciones Obligatorias) -->
+            <section class="panel-card glass-panel">
+              <div class="panel-header">
+                <h2>🔒 Bloqueo Puntual por Paciente</h2>
+                <p>Por defecto tus láminas llegan a todos. Si bloqueas una a un paciente especial, escribe qué responder en su lugar.</p>
+              </div>
+              <form id="form-patient-block" class="clean-form" onsubmit="return false;">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="block-paciente-nombre">Mascota *</label>
+                    <input type="text" id="block-paciente-nombre" required placeholder="Ej: Copito">
+                  </div>
+                  <div class="form-group">
+                    <label for="block-tutor-telefono">WhatsApp Tutor *</label>
+                    <input type="tel" id="block-tutor-telefono" required placeholder="+56958083908">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="block-card-select">¿Qué lámina bloquear para este paciente?</label>
+                  <select id="block-card-select">
+                    <option value="">🚫 Todas las láminas generales</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="block-indicaciones">Indicaciones personalizadas obligatorias para este paciente *</label>
+                  <textarea id="block-indicaciones" rows="3" required
+                    placeholder="Ej: Copito tiene dieta renal especial: dar solo heno timothy y pellet medicado; no verduras altas en calcio."></textarea>
+                </div>
+                <button type="submit" id="btn-save-patient-block" class="btn-submit" style="background:#be185d;">🔒 Bloquear Lámina y Guardar Indicaciones</button>
+              </form>
+              <div id="patient-blocks-list" style="margin-top:1rem; display:flex; flex-direction:column; gap:0.55rem;"></div>
+            </section>
+          </div>
+
+          <!-- Guías de Uso del Médico (Obligatoria + Manual Completo) -->
+          <div class="dashboard-grid">
+            <section class="panel-card glass-panel" style="border-left:4px solid #e91e63;">
+              <div class="panel-header">
+                <h2>⚠️ 1. Reglas Básicas Obligatorias (Memorizar)</h2>
+                <p>Lo que SÍ o SÍ debe decirle el médico al tutor para que todo salga gratis y automático</p>
+              </div>
+              <div style="font-size:0.88rem; line-height:1.55;">
+                <p><strong>1) Tu QR / "Hola" abre 24 horas gratis ($0):</strong> si el tutor no agendó por WhatsApp ese día, muéstrale tu <strong>Código QR</strong> antes de terminar la consulta para que envíe <em>"Hola"</em>. Apenas llegue ese mensaje, CoVet dispara su <strong>Receta PDF automática</strong> sin pagar plantillas.</p>
+                <p><strong>2) Ley N° 21.719:</strong> marca el consentimiento presencial solo si el tutor autorizó recibir su ficha y recordatorios por WhatsApp.</p>
+                <p><strong>3) Recordatorios repetitivos:</strong> si dictas <em>"cada 6 horas"</em>, indica siempre <strong>por cuántos días</strong>. Los recordatorios a días/meses salen a las <strong>09:30 AM hora Chile</strong>.</p>
+                <p><strong>4) Bandeja $0:</strong> si pasaron &gt;24h desde el último mensaje del tutor, el recordatorio no gasta dinero: queda en <em>Agenda &amp; Citas → Bandeja $0</em> para enviarlo en 1 clic desde tu WhatsApp normal.</p>
+              </div>
+            </section>
+
+            <section class="panel-card glass-panel" style="border-left:4px solid #0d9488;">
+              <div class="panel-header">
+                <h2>📘 2. Manual General de Uso por Sección</h2>
+                <p>Resumen operativo de todas las funciones listas para tu clínica</p>
+              </div>
+              <div style="font-size:0.88rem; line-height:1.55;">
+                <p><strong>• Dictado SOAP:</strong> transcribe audio/texto, separa múltiples mascotas y detecta recordatorios (con vista previa <em>Apruebo / Seguir editando</em> antes de guardar).</p>
+                <p><strong>• Receta PDF + Firma:</strong> dibuja tu firma aquí arriba una sola vez; sale estampada en todas tus recetas PDF oficiales y láminas.</p>
+                <p><strong>• Agenda GPS (Waze / Maps):</strong> al agendar a domicilio por WhatsApp, el bot pide el pin GPS del tutor y te deja los botones directos en <em>Agenda &amp; Citas</em>.</p>
+                <p><strong>• Pines de Clínica y Urgencias 24h (SuperAdmin):</strong> en <em>Marca Blanca</em> puedes guardar tu pin de consulta física (cuando preguntan <em>"¿dónde quedan?"</em>) y tu pin de urgencias 24h aliado (se envía automático en triajes graves rojos).</p>
+              </div>
+            </section>
           </div>
         </section>
       </main>
@@ -2008,10 +2164,14 @@
               <span class="btn-text">Enviar Receta PDF por mi WhatsApp (1-Clic)</span>
             </button>
 
-            <!-- Botón Ver Receta PDF -->
+            <!-- Botón Ver Receta PDF Imprimible y Descargar PDF Oficial -->
+            <a href="#" target="_blank" class="btn-success-pdf" id="btn-success-download-bin-pdf" download>
+              <span class="btn-icon">📥</span>
+              <span class="btn-text">Descargar PDF con Firma</span>
+            </a>
             <a href="#" target="_blank" class="btn-success-pdf" id="btn-success-download-pdf">
               <span class="btn-icon">📄</span>
-              <span class="btn-text">Ver Receta PDF</span>
+              <span class="btn-text">Ver / Imprimir Receta</span>
             </a>
           </div>
         </div>

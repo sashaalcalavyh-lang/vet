@@ -290,6 +290,8 @@ class ClinicaMarcaDB(Base):
     flow_banner_url = Column(Text, nullable=True)
     clinic_location_json = Column(JSONB, nullable=True)
     emergency_location_json = Column(JSONB, nullable=True)
+    firma_base64 = Column(Text, nullable=True)
+    registro_profesional = Column(String(120), nullable=True)
     whatsapp_contacto = Column(String(20), nullable=True)
     mensaje_bienvenida = Column(String(200), nullable=True)
     plan = Column(String(30), default="PRO_WHITE_LABEL")
@@ -393,6 +395,37 @@ class ClinicalReminderDB(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class DoctorEducationalCardDB(Base):
+    """Biblioteca de láminas educativas aprobadas por cada doctor (subidas o generadas con firma)."""
+    __tablename__ = "doctor_educational_cards"
+    id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    titulo = Column(String(140), nullable=False)
+    categoria = Column(String(60), nullable=False, default="Cuidados")
+    keywords = Column(Text, nullable=False, default="")
+    bullet_points = Column(JSONB, default=list)
+    image_base64 = Column(Text, nullable=True)
+    firma_texto = Column(String(140), nullable=True)
+    activo = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class PatientCardBlockDB(Base):
+    """Bloqueo puntual por paciente con indicaciones personalizadas obligatorias que reemplazan la lámina."""
+    __tablename__ = "patient_card_blocks"
+    id = Column(Integer, primary_key=True, index=True)
+    clinica_slug = Column(String(60), nullable=False, default="dra-daniela-alcazar", index=True)
+    paciente_id = Column(Integer, ForeignKey("pacientes.id"), nullable=True)
+    tutor_telefono = Column(String(30), nullable=False, index=True)
+    paciente_nombre = Column(String(80), nullable=False)
+    card_id = Column(Integer, ForeignKey("doctor_educational_cards.id"), nullable=True)
+    indicaciones_personalizadas = Column(Text, nullable=False)
+    activo = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 def run_safe_migrations(engine_instance):
     """
     Ejecuta migraciones idempotentes sobre tablas existentes (citas, pacientes)
@@ -448,6 +481,8 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_url TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS clinic_location_json JSONB;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS emergency_location_json JSONB;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS firma_base64 TEXT;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS registro_profesional VARCHAR(120);"))
 
             # Tabla aislada de auditoría ARCO (Defensa legal con HMAC)
             conn.execute(text("""
@@ -547,6 +582,39 @@ def run_safe_migrations(engine_instance):
             """))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_estado_due ON clinical_reminders (estado, proximo_envio_utc);"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clinical_reminders_clinica ON clinical_reminders (clinica_slug);"))
+
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS doctor_educational_cards (
+                    id SERIAL PRIMARY KEY,
+                    clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar',
+                    titulo VARCHAR(140) NOT NULL,
+                    categoria VARCHAR(60) NOT NULL DEFAULT 'Cuidados',
+                    keywords TEXT NOT NULL DEFAULT '',
+                    bullet_points JSONB DEFAULT '[]'::jsonb,
+                    image_base64 TEXT,
+                    firma_texto VARCHAR(140),
+                    activo BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_doctor_cards_slug ON doctor_educational_cards (clinica_slug);"))
+
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS patient_card_blocks (
+                    id SERIAL PRIMARY KEY,
+                    clinica_slug VARCHAR(60) NOT NULL DEFAULT 'dra-daniela-alcazar',
+                    paciente_id INTEGER REFERENCES pacientes(id),
+                    tutor_telefono VARCHAR(30) NOT NULL,
+                    paciente_nombre VARCHAR(80) NOT NULL,
+                    card_id INTEGER REFERENCES doctor_educational_cards(id),
+                    indicaciones_personalizadas TEXT NOT NULL,
+                    activo BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_patient_blocks_slug_phone ON patient_card_blocks (clinica_slug, tutor_telefono);"))
 
             # Función segura para supresión en cascada atómica (Ley 21.719: Tutores + Fichas + Citas)
             conn.execute(text("""
@@ -1764,6 +1832,7 @@ _n8n_stop_event = threading.Event()
 def on_startup():
     init_db()
     _sync_whatsapp_tenants_from_db()
+    _seed_default_educational_cards()
     purge_legacy_audio_dirs()
     recover_interrupted_fiches()
     threading.Thread(
@@ -2207,7 +2276,17 @@ def confirmar_y_enviar_ficha(
         now_utc=now,
     )
 
-    # 4. Disparo a n8n con tolerancia a fallos: si falla, queda en la cola de reintentos automáticos
+    # 4. Disparo a n8n con tolerancia a fallos + Envío automático de Receta PDF por WhatsApp (24h gratis)
+    consent_ok = bool(payload.consentimiento_tutor_presencial and tutor.activo_whatsapp is not False)
+    receta_wa_status = _dispatch_receta_pdf_whatsapp_on_confirm(
+        db=db,
+        fiche=fiche,
+        tutor=tutor,
+        paciente=paciente,
+        clinica_slug=clinica_slug_ficha,
+        consent_ok=consent_ok,
+        now_utc=now,
+    )
     n8n_dispatched, n8n_error = dispatch_fiche_to_n8n(db, fiche)
     db.commit()
     db.refresh(fiche)
@@ -2218,14 +2297,19 @@ def confirmar_y_enviar_ficha(
         "paciente_nombre": paciente.nombre,
         "tutor_nombre": tutor.nombre,
         "recordatorios_count": len(recordatorios_creados),
+        "receta_wa_status": receta_wa_status,
     })
 
-    if n8n_dispatched:
+    if receta_wa_status == "SENT_AUTO_24H":
+        message = "Ficha confirmada y Receta PDF enviada automáticamente por WhatsApp."
+    elif receta_wa_status == "PENDING_24H_WINDOW":
+        message = "Ficha confirmada. Ventana 24h cerrada: pide al tutor escanear tu QR (enviar 'Hola') para envío automático $0 o descárgala."
+    elif n8n_dispatched:
         message = "Ficha médica confirmada y WhatsApp despachado."
-    elif fiche.estado_procesamiento == "CONFIRMED_NO_WHATSAPP":
+    elif fiche.estado_procesamiento == "CONFIRMED_NO_WHATSAPP" or not consent_ok:
         message = "Ficha guardada. El tutor no autorizó WhatsApp: entrega la receta por otro canal."
     else:
-        message = "Ficha médica guardada. WhatsApp en cola de reintento automático (n8n no disponible)."
+        message = "Ficha médica guardada. Descarga la Receta PDF o compártela vía WhatsApp."
 
     return {
         "status": "success",
@@ -2237,6 +2321,8 @@ def confirmar_y_enviar_ficha(
         "n8n_dispatched": n8n_dispatched,
         "n8n_detail": n8n_error,
         "receta_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta-pdf",
+        "receta_bin_pdf_url": f"/api/v1/covet/fiches/{fiche.id}/receta.pdf",
+        "receta_wa_status": receta_wa_status,
         "recordatorios_creados": recordatorios_creados,
         "message": message
     }
@@ -4059,6 +4145,8 @@ class BrandingUpsert(BaseModel):
     flow_banner_url: Optional[str] = Field(None, max_length=500, pattern=r"^https://")
     clinic_location: Optional[LocationPinSchema] = None
     emergency_location: Optional[LocationPinSchema] = None
+    firma_base64: Optional[str] = Field(None, max_length=650000)
+    registro_profesional: Optional[str] = Field(None, max_length=120)
     whatsapp_contacto: Optional[str] = Field(None, max_length=20)
     mensaje_bienvenida: Optional[str] = Field(None, max_length=200)
     plan: str = Field("PRO_WHITE_LABEL", max_length=30)
@@ -4081,6 +4169,9 @@ def _branding_public(m: ClinicaMarcaDB) -> Dict[str, Any]:
         "has_flow_banner": bool(m.flow_banner_base64),
         "clinic_location": m.clinic_location_json,
         "emergency_location": m.emergency_location_json,
+        "has_firma": bool(m.firma_base64),
+        "firma_base64": m.firma_base64,
+        "registro_profesional": m.registro_profesional,
         "whatsapp_contacto": m.whatsapp_contacto,
         "mensaje_bienvenida": m.mensaje_bienvenida,
         "dpa_vigente": bool(m.dpa_aceptado),
@@ -4132,8 +4223,10 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
     emergency_pin_raw = datos.pop("emergency_location", None)
     if datos.get("flow_banner_base64") is not None:
         datos["flow_banner_base64"] = _clean_flow_base64(datos["flow_banner_base64"]) or None
+    if datos.get("firma_base64") is not None:
+        datos["firma_base64"] = _clean_flow_base64(datos["firma_base64"]) or None
     for campo, valor in datos.items():
-        if campo in ("flow_banner_base64", "flow_banner_url") and valor is None:
+        if campo in ("flow_banner_base64", "flow_banner_url", "firma_base64", "registro_profesional") and valor is None:
             continue
         setattr(marca, campo, valor)
 
@@ -4569,10 +4662,16 @@ def generar_receta_medica_pdf(
     contrato = db.query(VetDPAContratoDB).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
     vet_nombre = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or (contrato.nombre_profesional if contrato else "Dra. Carolina Rojas Morales")
     vet_rut = (marca.rut_responsable if marca and marca.rut_responsable else None) or (contrato.rut_profesional if contrato else "16.789.123-4")
-    vet_colmevet = contrato.registro_colmevet_sag if contrato else "Colmevet N° 4521 · SAG 8912"
+    vet_colmevet = (marca.registro_profesional if marca and marca.registro_profesional else None) or (contrato.registro_colmevet_sag if contrato else "Colmevet N° 4521 · SAG 8912")
     vet_email = (marca.email_privacidad if marca and marca.email_privacidad else None) or (contrato.email_contacto if contrato and contrato.email_contacto else "consultas@covet.cl")
     brand_color = (marca.color_primario if marca and marca.color_primario else "#0d9488")
     logo_url = (marca.logo_url if marca and marca.logo_url else "")
+    firma_b64 = _clean_flow_base64(marca.firma_base64) if (marca and marca.firma_base64) else ""
+    firma_img_html = (
+        f'<img src="data:image/png;base64,{firma_b64}" alt="Firma Médico Veterinario" style="max-height:54px; max-width:210px; display:block; margin:0 auto 4px auto; object-fit:contain;" />'
+        if firma_b64
+        else ""
+    )
 
     if logo_url:
         logo_html = f'<img src="{logo_url}" alt="Logo Clínica" class="clinic-logo-img" onerror="this.style.display=\'none\'">'
@@ -4887,6 +4986,7 @@ def generar_receta_medica_pdf(
       </div>
 
       <div class="sign-box">
+        {firma_img_html}
         <div class="sign-line"></div>
         <div class="sign-name">{vet_nombre}</div>
         <div class="sign-reg">{vet_colmevet}</div>
@@ -6557,6 +6657,16 @@ def handle_meta_whatsapp_webhook(
             # RECORDATORIOS CLÍNICOS: RESPUESTAS INTERACTIVAS DEL TUTOR
             # =========================================================
             tenant_for_rem = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
+            flushed_recetas = _flush_pending_recetas_for_phone(
+                db=db,
+                clean_phone=clean_phone,
+                raw_from=raw_from,
+                tenant_cfg=tenant_for_rem,
+                incoming_phone_id=incoming_phone_id,
+                ahora=ahora,
+            )
+            if flushed_recetas:
+                outbound_dispatches.extend(flushed_recetas)
             if (
                 action_id.startswith("REM_DONE_")
                 or action_id.startswith("REM_BOOK_")
@@ -7322,6 +7432,23 @@ def handle_meta_whatsapp_webhook(
                                 incoming_phone_number_id=incoming_phone_id
                             )
                         )
+                        continue
+
+                    card_dispatches = _handle_educational_card_match(
+                        db=db,
+                        clinica_slug=clinica_slug,
+                        clean_phone=clean_phone,
+                        raw_from=raw_from,
+                        lower_text=lower_text,
+                        tenant_cfg=tenant_cfg,
+                        incoming_phone_id=incoming_phone_id,
+                    )
+                    if card_dispatches:
+                        session_row.context_json = dict(ctx)
+                        session_row.current_step = "MAIN_MENU"
+                        session_row.updated_at = ahora
+                        db.commit()
+                        outbound_dispatches.extend(card_dispatches)
                         continue
 
                     chat_history.append({"role": "user", "content": user_text})
@@ -8795,6 +8922,822 @@ def handle_whatsapp_location_message(
             incoming_phone_number_id=incoming_phone_id,
         )
     ]
+
+
+# =============================================================
+# 20. FIRMA MANUSCRITA, RECETA PDF BINARIA, QR TUTOR Y LÁMINAS
+# =============================================================
+
+class DoctorSignatureUpsertRequest(BaseModel):
+    firma_base64: Optional[str] = Field(default=None, max_length=650000)
+    registro_profesional: Optional[str] = Field(default=None, max_length=120)
+    nombre_fantasia: Optional[str] = Field(default=None, max_length=120)
+
+
+class EducationalCardCreateRequest(BaseModel):
+    clinica_slug: str = Field(default="dra-daniela-alcazar", max_length=60)
+    titulo: str = Field(..., min_length=2, max_length=140)
+    categoria: str = Field(default="Cuidados", max_length=60)
+    keywords: str = Field(..., min_length=2, max_length=400)
+    bullet_points: List[str] = Field(default_factory=list)
+    image_base64: Optional[str] = Field(default=None, max_length=1500000)
+
+
+class PatientBlockCreateRequest(BaseModel):
+    clinica_slug: str = Field(default="dra-daniela-alcazar", max_length=60)
+    paciente_id: Optional[int] = Field(default=None)
+    tutor_telefono: str = Field(..., min_length=6, max_length=30)
+    paciente_nombre: str = Field(..., min_length=1, max_length=80)
+    card_id: Optional[int] = Field(default=None)
+    indicaciones_personalizadas: str = Field(..., min_length=5, max_length=1500)
+
+
+def _decode_pil_font(size: int, bold: bool = False):
+    from PIL import ImageFont
+    candidates = (
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf"]
+        if bold
+        else ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf"]
+    )
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _hex_to_rgb_tuple(hex_color: Optional[str], fallback: Tuple[int, int, int] = (233, 30, 99)) -> Tuple[int, int, int]:
+    raw = str(hex_color or "").strip().lstrip("#")
+    if len(raw) == 6:
+        try:
+            return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16))
+        except ValueError:
+            pass
+    return fallback
+
+
+def _open_signature_pil_image(firma_b64: Optional[str]):
+    """Decodifica `firma_base64` sobre fondo blanco limpio y la recorta a un tamaño uniforme."""
+    clean = _clean_flow_base64(firma_b64)
+    if not clean:
+        return None
+    try:
+        from PIL import Image
+        import io
+        raw_bytes = base64.b64decode(clean)
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        bg.paste(im, (0, 0), im)
+        rgb = bg.convert("RGB")
+        rgb.thumbnail((240, 80), Image.Resampling.LANCZOS)
+        return rgb
+    except Exception as exc:
+        logger.warning(f"[Signature] No se pudo decodificar firma_base64: {exc}")
+        return None
+
+
+def _render_educational_card_png_bytes(
+    titulo: str,
+    categoria: str,
+    bullet_points: List[str],
+    nombre_doctora: str,
+    registro_profesional: str,
+    color_primario: str = "#E91E63",
+    firma_base64: Optional[str] = None,
+) -> bytes:
+    """Genera una lámina educativa clínica PNG con los colores del doctor, su nombre y firma."""
+    import io, textwrap
+    from PIL import Image, ImageDraw
+
+    accent = _hex_to_rgb_tuple(color_primario)
+    soft_bg = tuple(min(255, int(255 - (255 - c) * 0.10)) for c in accent)
+    pill_bg = tuple(min(255, int(255 - (255 - c) * 0.18)) for c in accent)
+    dark_ink = tuple(max(20, int(c * 0.45)) for c in accent)
+
+    bullets = [str(b).strip() for b in (bullet_points or []) if str(b).strip()][:6]
+    W, H = 900, 960
+    img = Image.new("RGB", (W, H), soft_bg)
+    draw = ImageDraw.Draw(img)
+
+    # Header band
+    draw.rectangle([0, 0, W, 170], fill=pill_bg)
+    draw.rectangle([0, 164, W, 170], fill=accent)
+
+    f_pill = _decode_pil_font(20, bold=True)
+    f_title = _decode_pil_font(38, bold=True)
+    f_item = _decode_pil_font(24, bold=False)
+    f_foot_bold = _decode_pil_font(22, bold=True)
+    f_foot = _decode_pil_font(18, bold=False)
+
+    draw.rounded_rectangle([48, 28, 420, 68], radius=16, fill=(255, 255, 255), outline=accent, width=2)
+    draw.text((66, 36), f"{categoria.upper()[:24]}  •  COVET", font=f_pill, fill=accent)
+
+    wrapped_title = textwrap.wrap(titulo, width=30)[:2]
+    ty = 82
+    for line in wrapped_title:
+        draw.text((48, ty), line, font=f_title, fill=dark_ink)
+        ty += 42
+
+    # Content card
+    draw.rounded_rectangle([48, 200, W - 48, 760], radius=24, fill=(255, 255, 255), outline=accent, width=2)
+    cy = 236
+    for idx, item in enumerate(bullets or ["Sigue las indicaciones entregadas en consulta."]):
+        draw.ellipse([78, cy + 8, 98, cy + 28], fill=accent)
+        lines = textwrap.wrap(item, width=46)[:2]
+        for l_idx, ln in enumerate(lines):
+            draw.text((118, cy + l_idx * 30), ln, font=f_item, fill=(35, 35, 45))
+        cy += 84 if len(lines) > 1 else 68
+        if cy > 720:
+            break
+
+    # Footer with Doctor Name & Signature
+    draw.rounded_rectangle([48, 785, W - 48, 922], radius=20, fill=(255, 255, 255), outline=accent, width=2)
+    draw.text((76, 818), nombre_doctora[:45], font=f_foot_bold, fill=dark_ink)
+    draw.text((76, 852), registro_profesional[:55] or "Médico Veterinario • Atención Clínica", font=f_foot, fill=(95, 95, 110))
+    draw.text((76, 882), "Lámina educativa aprobada por tu veterinaria", font=f_foot, fill=accent)
+
+    sig_img = _open_signature_pil_image(firma_base64)
+    if sig_img is not None:
+        sx = W - 76 - sig_img.width
+        sy = 800 + max(0, (74 - sig_img.height) // 2)
+        img.paste(sig_img, (sx, sy))
+        draw.line([(W - 310, 882), (W - 76, 882)], fill=(120, 120, 130), width=2)
+        draw.text((W - 260, 888), "Firma Médico", font=_decode_pil_font(15), fill=(110, 110, 125))
+    else:
+        draw.line([(W - 300, 868), (W - 76, 868)], fill=(140, 140, 150), width=2)
+        draw.text((W - 265, 876), nombre_doctora[:26], font=_decode_pil_font(15, bold=True), fill=dark_ink)
+
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def _build_receta_medica_pdf_bytes(
+    fiche: MedicalFicheDB,
+    marca: Optional[ClinicaMarcaDB],
+    contrato: Optional[VetDPAContratoDB],
+) -> Tuple[bytes, str]:
+    """Genera la Receta Médica Veterinaria en PDF 1.4 binario real con firma manuscrita embebida."""
+    import textwrap, zlib
+
+    json_data = fiche.json_estructurado or {}
+    tutor_nombre = str(json_data.get("tutor_nombre") or (fiche.tutor.nombre if fiche.tutor else "Tutor(a)"))
+    tutor_telefono = str(json_data.get("tutor_telefono") or (fiche.tutor.telefono if fiche.tutor else ""))
+    paciente_nombre = str(json_data.get("paciente_nombre") or (fiche.paciente.nombre if fiche.paciente else "Paciente"))
+    especie = str(json_data.get("especie") or (fiche.paciente.especie if fiche.paciente else "Canino"))
+    raza = str(json_data.get("raza") or (fiche.paciente.raza if fiche.paciente else "Mestizo"))
+    peso = str(json_data.get("peso_kg") or (fiche.paciente.peso_kg if fiche.paciente else "--"))
+    edad = str(json_data.get("edad_aproximada") or "--")
+    diagnostico = str(json_data.get("diagnostico_presuntivo") or "Evaluación clínica general.")
+    plan = str(json_data.get("plan_terapeutico") or "Indicaciones según evolución.")
+    proximos = str(json_data.get("proximos_pasos") or "Control según evolución clínica.")
+    resumen = str(json_data.get("resumen_amigable_tutor") or "")
+
+    vet_nombre = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or (contrato.nombre_profesional if contrato else "Dra. Daniela Alcázar")
+    vet_rut = (marca.rut_responsable if marca and marca.rut_responsable else None) or (contrato.rut_profesional if contrato else "Por definir")
+    vet_reg = (marca.registro_profesional if marca and marca.registro_profesional else None) or (contrato.registro_colmevet_sag if contrato else "Médico Veterinario Chile")
+    brand_rgb_t = _hex_to_rgb_tuple(marca.color_primario if marca else "#E91E63")
+    brand_rgb = f"{brand_rgb_t[0]/255:.3f} {brand_rgb_t[1]/255:.3f} {brand_rgb_t[2]/255:.3f}"
+    soft_rgb = "0.985 0.945 0.965" if brand_rgb_t[0] > 180 else "0.940 0.980 0.975"
+
+    fecha_dt = fiche.fecha_confirmacion or fiche.fecha_creacion or datetime.datetime.utcnow()
+    fecha_emision = fecha_dt.strftime("%d-%m-%Y %H:%M")
+    folio = f"COVET-2026-{str(fiche.id)[:8].upper()}"
+    pepper = get_privacy_pepper()
+    sello = hmac.new(pepper.encode(), f"{folio}|{paciente_nombre}|{fecha_emision}".encode(), hashlib.sha256).hexdigest()[:20].upper()
+
+    ops: List[bytes] = [
+        f"{soft_rgb} rg 36 720 540 82 re f\n".encode("ascii"),
+        f"{brand_rgb} rg 36 782 540 20 re f\n".encode("ascii"),
+        f"{brand_rgb} RG 1.2 w 36 48 540 754 re S\n".encode("ascii"),
+        b"BT /F2 10 Tf 1 1 1 rg 50 788 Td (",
+        _pdf_safe_text(f"RECETA MEDICA VETERINARIA OFICIAL  |  FOLIO {folio}"),
+        b") Tj ET\n",
+        b"BT /F2 17 Tf 0.1 0.1 0.14 rg 50 756 Td (",
+        _pdf_safe_text(vet_nombre),
+        b") Tj ET\n",
+        b"BT /F1 9.5 Tf 0.35 0.35 0.4 rg 50 738 Td (",
+        _pdf_safe_text(f"{vet_reg}  |  RUT: {vet_rut}  |  Fecha: {fecha_emision}"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.12 0.12 0.16 rg 50 694 Td (",
+        _pdf_safe_text(f"Paciente: {paciente_nombre} ({especie}, {raza})  |  Edad: {edad}  |  Peso: {peso} kg"),
+        b") Tj ET\n",
+        b"BT /F1 10.5 Tf 0.12 0.12 0.16 rg 50 676 Td (",
+        _pdf_safe_text(f"Tutor(a): {tutor_nombre}  |  WhatsApp: {tutor_telefono}"),
+        b") Tj ET\n",
+        f"{brand_rgb} RG 0.8 w 50 662 m 560 662 l S\n".encode("ascii"),
+    ]
+
+    def _draw_wrapped_block(title: str, content: str, start_y: int, max_lines: int = 8) -> int:
+        y = start_y
+        ops.append(f"BT /F2 11 Tf {brand_rgb} rg 50 {y} Td (".encode("ascii") + _pdf_safe_text(title) + b") Tj ET\n")
+        y -= 16
+        lines: List[str] = []
+        for para in str(content or "").splitlines():
+            wrapped = textwrap.wrap(para.strip(), width=84) if para.strip() else [""]
+            lines.extend(wrapped)
+        for ln in lines[:max_lines]:
+            ops.append(f"BT /F1 10.2 Tf 0.15 0.15 0.18 rg 56 {y} Td (".encode("ascii") + _pdf_safe_text(ln) + b") Tj ET\n")
+            y -= 14
+        return y - 10
+
+    cur_y = 640
+    cur_y = _draw_wrapped_block("DIAGNOSTICO PRESUNTIVO / MOTIVO CLINICO", diagnostico, cur_y, max_lines=4)
+    if resumen:
+        cur_y = _draw_wrapped_block("EXPLICACION AMIGABLE PARA EL TUTOR", resumen, cur_y, max_lines=5)
+    cur_y = _draw_wrapped_block("Rp. / PLAN TERAPEUTICO Y RECETA MEDICA", plan, cur_y, max_lines=10)
+    cur_y = _draw_wrapped_block("PROXIMOS PASOS Y CONTROL", proximos, cur_y, max_lines=4)
+
+    # Embedded handwritten signature image if configured
+    sig_img = _open_signature_pil_image(marca.firma_base64 if marca else None)
+    has_sig_xobj = sig_img is not None
+    if has_sig_xobj:
+        # Draw signature right-aligned above line at y=115..165
+        sw, sh = sig_img.size
+        draw_w = min(150.0, float(sw))
+        draw_h = draw_w * (float(sh) / max(1.0, float(sw)))
+        if draw_h > 52.0:
+            draw_h = 52.0
+            draw_w = draw_h * (float(sw) / max(1.0, float(sh)))
+        ops.append(f"q {draw_w:.1f} 0 0 {draw_h:.1f} 400 116 cm /Im1 Do Q\n".encode("ascii"))
+
+    ops.extend([
+        b"0.3 0.3 0.35 RG 1 w 385 112 m 560 112 l S\n",
+        b"BT /F2 10 Tf 0.1 0.1 0.14 rg 390 98 Td (",
+        _pdf_safe_text(vet_nombre[:36]),
+        b") Tj ET\n",
+        b"BT /F1 8.5 Tf 0.4 0.4 0.45 rg 390 86 Td (",
+        _pdf_safe_text(vet_reg[:42]),
+        b") Tj ET\n",
+        b"BT /F1 8.5 Tf 0.42 0.42 0.46 rg 50 98 Td (",
+        _pdf_safe_text(f"Sello Verificacion HMAC-{sello} | Ley N 21.719"),
+        b") Tj ET\n",
+        b"BT /F1 8.5 Tf 0.42 0.42 0.46 rg 50 84 Td (",
+        _pdf_safe_text("Documento emitido por CoVet SaaS Clinico."),
+        b") Tj ET\n",
+    ])
+
+    stream_bytes = b"".join(ops)
+    xobj_ref = b" /XObject << /Im1 7 0 R >>" if has_sig_xobj else b""
+    objects: List[bytes] = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >>" + xobj_ref + b" >> /Contents 6 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
+        f"6 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii") + stream_bytes + b"\nendstream\nendobj\n",
+    ]
+    if has_sig_xobj:
+        compressed_rgb = zlib.compress(sig_img.tobytes())
+        sw, sh = sig_img.size
+        objects.append(
+            f"7 0 obj\n<< /Type /XObject /Subtype /Image /Width {sw} /Height {sh} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {len(compressed_rgb)} >>\nstream\n".encode("ascii")
+            + compressed_rgb
+            + b"\nendstream\nendobj\n"
+        )
+
+    parts = [b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"]
+    offsets: List[int] = []
+    pos = len(parts[0])
+    for obj in objects:
+        offsets.append(pos)
+        parts.append(obj)
+        pos += len(obj)
+
+    xref_pos = pos
+    xref = [f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii")]
+    for off in offsets:
+        xref.append(f"{off:010d} 00000 n \n".encode("ascii"))
+    trailer = f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    return b"".join(parts + xref + [trailer]), folio
+
+
+def _resolve_marca_for_fiche(db: Session, fiche: MedicalFicheDB, vet: Optional[str] = None) -> Tuple[Optional[ClinicaMarcaDB], str]:
+    target_slug = (vet or "").strip().lower()
+    if not target_slug and fiche.cita_id:
+        cita_ref = db.query(CitaDB).filter(CitaDB.id == fiche.cita_id).first()
+        if cita_ref and cita_ref.clinica_slug:
+            target_slug = cita_ref.clinica_slug.strip().lower()
+    marca = None
+    if target_slug:
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug, ClinicaMarcaDB.activo.is_(True)).first()
+    if not marca:
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == "dra-daniela-alcazar", ClinicaMarcaDB.activo.is_(True)).first()
+    return marca, (marca.slug if marca else (target_slug or "dra-daniela-alcazar"))
+
+
+@app.get("/api/v1/covet/fiches/{task_id}/receta.pdf")
+def descargar_receta_medica_binaria_pdf(
+    task_id: uuid.UUID,
+    vet: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """Genera el archivo PDF binario oficial de la Receta Médica con firma manuscrita."""
+    fiche = db.query(MedicalFicheDB).filter(MedicalFicheDB.id == task_id).first()
+    if not fiche:
+        raise HTTPException(status_code=404, detail="Ficha clínica no encontrada.")
+    marca, _ = _resolve_marca_for_fiche(db, fiche, vet=vet)
+    contrato = db.query(VetDPAContratoDB).order_by(VetDPAContratoDB.fecha_firma.desc()).first()
+    pdf_bytes, folio = _build_receta_medica_pdf_bytes(fiche, marca, contrato)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Receta_{folio}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _send_receta_pdf_doc_whatsapp(
+    fiche: MedicalFicheDB,
+    tutor_phone: str,
+    paciente_nombre: str,
+    clinica_slug: str,
+) -> Dict[str, Any]:
+    if not PUBLIC_API_BASE_URL.startswith("https://"):
+        return {"dispatched_to_meta": False, "reason": "NO_HTTPS_BASE"}
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    pdf_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/fiches/{fiche.id}/receta.pdf?vet={clinica_slug}"
+    safe_pet = "".join(c for c in (paciente_nombre or "Mascota") if c.isalnum() or c in ("-", "_")) or "Mascota"
+    return send_whatsapp_cloud_message(
+        tutor_phone,
+        {
+            "type": "document",
+            "document": {
+                "link": pdf_url,
+                "filename": f"Receta_{safe_pet}_{str(fiche.id)[:6].upper()}.pdf",
+                "caption": f"🩺 Receta Médica Oficial de *{paciente_nombre}* — *{tenant_cfg['nombre_doctora']}*",
+            },
+        },
+        tenant_cfg=tenant_cfg,
+    )
+
+
+def _dispatch_receta_pdf_whatsapp_on_confirm(
+    db: Session,
+    fiche: MedicalFicheDB,
+    tutor: TutorDB,
+    paciente: PacienteDB,
+    clinica_slug: str,
+    consent_ok: bool,
+    now_utc: datetime.datetime,
+) -> str:
+    """Envía la Receta PDF automática si hay ventana 24h abierta; si no, la deja pendiente para el QR/'Hola'."""
+    if not consent_ok:
+        return "NO_CONSENT"
+    clean_phone = normalizar_telefono_cl(tutor.telefono) or tutor.telefono.strip()
+    within_24h, _ = _is_within_24h_whatsapp_window(db, clean_phone, now_utc)
+    meta_json = dict(fiche.json_estructurado) if isinstance(fiche.json_estructurado, dict) else {}
+
+    if not within_24h:
+        meta_json["_receta_wa_pending"] = True
+        meta_json["_receta_clinica_slug"] = clinica_slug
+        fiche.json_estructurado = meta_json
+        return "PENDING_24H_WINDOW"
+
+    res = _send_receta_pdf_doc_whatsapp(fiche, clean_phone, paciente.nombre, clinica_slug)
+    if res.get("dispatched_to_meta") or res.get("mode") == "SANDBOX_READY":
+        meta_json["_receta_wa_pending"] = False
+        meta_json["_receta_wa_sent_at"] = now_utc.isoformat()
+        fiche.json_estructurado = meta_json
+        return "SENT_AUTO_24H"
+
+    meta_json["_receta_wa_pending"] = True
+    meta_json["_receta_clinica_slug"] = clinica_slug
+    fiche.json_estructurado = meta_json
+    return "PENDING_24H_WINDOW"
+
+
+def _flush_pending_recetas_for_phone(
+    db: Session,
+    clean_phone: str,
+    raw_from: str,
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+    ahora: datetime.datetime,
+) -> List[Dict[str, Any]]:
+    """Si el tutor tenía una receta pendiente y acaba de abrir ventana 24h (QR/'Hola'), la envía sola."""
+    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    if not tutor or tutor.activo_whatsapp is False:
+        return []
+    cutoff = ahora - datetime.timedelta(hours=72)
+    fiches = (
+        db.query(MedicalFicheDB)
+        .filter(
+            MedicalFicheDB.tutor_id == tutor.id,
+            MedicalFicheDB.fecha_confirmacion.isnot(None),
+            MedicalFicheDB.fecha_confirmacion >= cutoff,
+        )
+        .order_by(MedicalFicheDB.fecha_confirmacion.desc())
+        .limit(5)
+        .all()
+    )
+    dispatches: List[Dict[str, Any]] = []
+    for f in fiches:
+        j = dict(f.json_estructurado) if isinstance(f.json_estructurado, dict) else {}
+        if j.get("_receta_wa_pending"):
+            slug_f = j.get("_receta_clinica_slug") or tenant_cfg["clinica_slug"]
+            pet_name = j.get("paciente_nombre") or (f.paciente.nombre if f.paciente else "tu mascota")
+            res = _send_receta_pdf_doc_whatsapp(f, raw_from, pet_name, slug_f)
+            if res.get("dispatched_to_meta") or res.get("mode") == "SANDBOX_READY":
+                j["_receta_wa_pending"] = False
+                j["_receta_wa_sent_at"] = ahora.isoformat()
+                f.json_estructurado = j
+                dispatches.append(res)
+    if dispatches:
+        db.commit()
+    return dispatches
+
+
+@app.get("/api/v1/covet/clinicas/{slug}/firma")
+def obtener_firma_y_qr_doctor(slug: str, db: Session = Depends(get_db)):
+    """Devuelve firma manuscrita, registro profesional y QR de atención 24h de la clínica."""
+    clean_slug = slug.strip().lower()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clean_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    wa_digits = "".join(c for c in str((marca.whatsapp_contacto if marca else None) or tenant_cfg.get("telefono_contacto") or "15551551411") if c.isdigit())
+    doc_label = marca.nombre_fantasia if marca else tenant_cfg["nombre_doctora"]
+    wa_chat_link = f"https://wa.me/{wa_digits}?{urlencode({'text': f'Hola, vengo a consulta con {doc_label} para recibir mi receta y recordatorios'})}"
+    return {
+        "slug": clean_slug,
+        "nombre_fantasia": marca.nombre_fantasia if marca else tenant_cfg["nombre_doctora"],
+        "registro_profesional": marca.registro_profesional if marca else "Colmevet · Médico Veterinario",
+        "firma_base64": marca.firma_base64 if marca else None,
+        "has_firma": bool(marca and marca.firma_base64),
+        "qr_png_url": f"{PUBLIC_API_BASE_URL}/api/v1/covet/whatsapp/qr/{clean_slug}.png",
+        "wa_chat_link": wa_chat_link,
+    }
+
+
+@app.put("/api/v1/covet/clinicas/{slug}/firma")
+def guardar_firma_doctor(slug: str, req: DoctorSignatureUpsertRequest, db: Session = Depends(get_db)):
+    """Guarda la firma manuscrita dibujada en Canvas y el registro profesional del doctor."""
+    clean_slug = slug.strip().lower()
+    ahora = datetime.datetime.utcnow()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+    if not marca:
+        tenant_cfg = WHATSAPP_VET_TENANTS.get(clean_slug, {})
+        marca = ClinicaMarcaDB(
+            slug=clean_slug,
+            nombre_fantasia=req.nombre_fantasia or tenant_cfg.get("nombre_doctora", clean_slug),
+            activo=True,
+            created_at=ahora,
+            updated_at=ahora,
+        )
+        db.add(marca)
+    if req.nombre_fantasia is not None and req.nombre_fantasia.strip():
+        marca.nombre_fantasia = req.nombre_fantasia.strip()
+    if req.registro_profesional is not None:
+        marca.registro_profesional = req.registro_profesional.strip()
+    if req.firma_base64 is not None:
+        marca.firma_base64 = _clean_flow_base64(req.firma_base64) or None
+    marca.updated_at = ahora
+    db.commit()
+    db.refresh(marca)
+    return {
+        "status": "UPDATED",
+        "slug": clean_slug,
+        "has_firma": bool(marca.firma_base64),
+        "registro_profesional": marca.registro_profesional,
+        "nombre_fantasia": marca.nombre_fantasia,
+    }
+
+
+@app.get("/api/v1/covet/whatsapp/qr/{slug}.png")
+def generar_qr_tutor_whatsapp(slug: str, db: Session = Depends(get_db)):
+    """Genera un QR PNG escaneable en consulta para que el tutor envíe 'Hola' y abra su ventana 24h gratis."""
+    import io, qrcode
+    clean_slug = slug.strip().lower()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clean_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    raw_phone = (marca.whatsapp_contacto if marca and marca.whatsapp_contacto else None) or tenant_cfg.get("telefono_contacto") or "15551551411"
+    digits = "".join(c for c in str(raw_phone) if c.isdigit()) or "15551551411"
+    doc_name = marca.nombre_fantasia if marca else tenant_cfg["nombre_doctora"]
+    wa_link = f"https://wa.me/{digits}?{urlencode({'text': f'Hola {doc_name}, quiero activar mi ficha y recibir mi receta por WhatsApp'})}"
+
+    qr = qrcode.QRCode(box_size=8, border=3)
+    qr.add_data(wa_link)
+    qr.make(fit=True)
+    accent = _hex_to_rgb_tuple(marca.color_primario if marca else "#E91E63")
+    img = qr.make_image(fill_color=accent, back_color="white").convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _serialize_edu_card(c: DoctorEducationalCardDB) -> Dict[str, Any]:
+    return {
+        "id": c.id,
+        "clinica_slug": c.clinica_slug,
+        "titulo": c.titulo,
+        "categoria": c.categoria,
+        "keywords": c.keywords,
+        "bullet_points": c.bullet_points or [],
+        "firma_texto": c.firma_texto,
+        "image_url": f"{PUBLIC_API_BASE_URL}/api/v1/covet/educacion/cards/{c.id}.png",
+        "activo": bool(c.activo),
+    }
+
+
+def _seed_default_educational_cards() -> None:
+    db = SessionLocal()
+    try:
+        exists = db.query(DoctorEducationalCardDB).filter(
+            DoctorEducationalCardDB.clinica_slug == "dra-daniela-alcazar"
+        ).first()
+        if not exists:
+            marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == "dra-daniela-alcazar").first()
+            bullets = [
+                "80% Heno fresco ilimitado para dientes y digestión.",
+                "15% Verduras de hoja verde (rúcula, achicoria, escarola).",
+                "5% Pellet de buena calidad + agua limpia siempre disponible.",
+                "EVITAR: lechuga iceberg, pan, galletas, palta o cebolla.",
+            ]
+            png_bytes = _render_educational_card_png_bytes(
+                titulo="¿Qué puede comer tu conejo?",
+                categoria="Nutrición Exóticos",
+                bullet_points=bullets,
+                nombre_doctora="Dra. Daniela Alcázar",
+                registro_profesional=(marca.registro_profesional if marca and marca.registro_profesional else "Medicina Veterinaria • Exóticos"),
+                color_primario=(marca.color_primario if marca else "#E91E63"),
+                firma_base64=(marca.firma_base64 if marca else None),
+            )
+            card = DoctorEducationalCardDB(
+                clinica_slug="dra-daniela-alcazar",
+                titulo="¿Qué puede comer tu conejo?",
+                categoria="Nutrición Exóticos",
+                keywords="comer conejo, dieta conejo, alimentacion conejo, heno, verdura conejo, que come",
+                bullet_points=bullets,
+                image_base64=base64.b64encode(png_bytes).decode("ascii"),
+                firma_texto="Dra. Daniela Alcázar",
+                activo=True,
+            )
+            db.add(card)
+            db.commit()
+    except Exception as exc:
+        logger.warning(f"[EduCards Seed] No se pudo sembrar lámina inicial: {exc}")
+    finally:
+        db.close()
+
+
+@app.get("/api/v1/covet/educacion/cards/{card_id}.png")
+def obtener_lamina_educativa_png(card_id: int, db: Session = Depends(get_db)):
+    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id, DoctorEducationalCardDB.activo.is_(True)).first()
+    if not card or not card.image_base64:
+        raise HTTPException(status_code=404, detail="Lámina no encontrada.")
+    return Response(
+        content=base64.b64decode(_clean_flow_base64(card.image_base64)),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/api/v1/covet/educacion/cards")
+def listar_laminas_educativas(clinica_slug: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.activo.is_(True))
+    if clinica_slug:
+        q = q.filter(DoctorEducationalCardDB.clinica_slug == clinica_slug.strip().lower())
+    cards = q.order_by(DoctorEducationalCardDB.id.desc()).all()
+    return {"status": "OK", "cards": [_serialize_edu_card(c) for c in cards]}
+
+
+@app.post("/api/v1/covet/educacion/cards")
+def crear_lamina_educativa(req: EducationalCardCreateRequest, db: Session = Depends(get_db)):
+    """Crea una lámina aprobada: acepta imagen subida O la genera con color, nombre y firma del doctor."""
+    slug = req.clinica_slug.strip().lower()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    doc_name = (marca.nombre_fantasia if marca else None) or tenant_cfg["nombre_doctora"]
+    doc_reg = (marca.registro_profesional if marca and marca.registro_profesional else "Médico Veterinario")
+
+    clean_upload = _clean_flow_base64(req.image_base64)
+    if clean_upload:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(base64.b64decode(clean_upload))).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        final_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    else:
+        png_bytes = _render_educational_card_png_bytes(
+            titulo=req.titulo.strip(),
+            categoria=req.categoria.strip(),
+            bullet_points=req.bullet_points,
+            nombre_doctora=doc_name,
+            registro_profesional=doc_reg,
+            color_primario=(marca.color_primario if marca else "#E91E63"),
+            firma_base64=(marca.firma_base64 if marca else None),
+        )
+        final_b64 = base64.b64encode(png_bytes).decode("ascii")
+
+    ahora = datetime.datetime.utcnow()
+    card = DoctorEducationalCardDB(
+        clinica_slug=slug,
+        titulo=req.titulo.strip()[:140],
+        categoria=req.categoria.strip()[:60],
+        keywords=req.keywords.strip(),
+        bullet_points=[b.strip() for b in req.bullet_points if b.strip()],
+        image_base64=final_b64,
+        firma_texto=f"{doc_name} • {doc_reg}"[:140],
+        activo=True,
+        created_at=ahora,
+        updated_at=ahora,
+    )
+    db.add(card)
+    db.commit()
+    db.refresh(card)
+    return {"status": "CREATED", "card": _serialize_edu_card(card)}
+
+
+@app.delete("/api/v1/covet/educacion/cards/{card_id}")
+def eliminar_lamina_educativa(card_id: int, db: Session = Depends(get_db)):
+    card = db.query(DoctorEducationalCardDB).filter(DoctorEducationalCardDB.id == card_id).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Lámina no encontrada.")
+    card.activo = False
+    db.commit()
+    return {"status": "DELETED", "id": card_id}
+
+
+@app.get("/api/v1/covet/educacion/blocks")
+def listar_bloqueos_pacientes(clinica_slug: Optional[str] = None, db: Session = Depends(get_db)):
+    q = db.query(PatientCardBlockDB).filter(PatientCardBlockDB.activo.is_(True))
+    if clinica_slug:
+        q = q.filter(PatientCardBlockDB.clinica_slug == clinica_slug.strip().lower())
+    blocks = q.order_by(PatientCardBlockDB.id.desc()).all()
+    return {
+        "status": "OK",
+        "blocks": [
+            {
+                "id": b.id,
+                "clinica_slug": b.clinica_slug,
+                "paciente_id": b.paciente_id,
+                "tutor_telefono": b.tutor_telefono,
+                "paciente_nombre": b.paciente_nombre,
+                "card_id": b.card_id,
+                "indicaciones_personalizadas": b.indicaciones_personalizadas,
+            }
+            for b in blocks
+        ],
+    }
+
+
+@app.post("/api/v1/covet/educacion/blocks")
+def crear_bloqueo_paciente_lamina(req: PatientBlockCreateRequest, db: Session = Depends(get_db)):
+    """Bloquea una lámina (o todas) para un paciente puntual exigiendo indicaciones personalizadas."""
+    clean_ind = req.indicaciones_personalizadas.strip()
+    if len(clean_ind) < 5:
+        raise HTTPException(status_code=400, detail="Debes escribir las indicaciones personalizadas para este paciente al bloquearlo.")
+    clean_phone = normalizar_telefono_cl(req.tutor_telefono) or req.tutor_telefono.strip()
+    slug = req.clinica_slug.strip().lower()
+    ahora = datetime.datetime.utcnow()
+
+    existing = db.query(PatientCardBlockDB).filter(
+        PatientCardBlockDB.clinica_slug == slug,
+        PatientCardBlockDB.tutor_telefono == clean_phone,
+        PatientCardBlockDB.card_id == req.card_id,
+        PatientCardBlockDB.activo.is_(True),
+    ).first()
+    if existing:
+        existing.indicaciones_personalizadas = clean_ind
+        existing.paciente_nombre = req.paciente_nombre.strip()
+        existing.updated_at = ahora
+        db.commit()
+        db.refresh(existing)
+        blk = existing
+    else:
+        blk = PatientCardBlockDB(
+            clinica_slug=slug,
+            paciente_id=req.paciente_id,
+            tutor_telefono=clean_phone,
+            paciente_nombre=req.paciente_nombre.strip()[:80],
+            card_id=req.card_id,
+            indicaciones_personalizadas=clean_ind,
+            activo=True,
+            created_at=ahora,
+            updated_at=ahora,
+        )
+        db.add(blk)
+        db.commit()
+        db.refresh(blk)
+    return {
+        "status": "SAVED",
+        "block": {
+            "id": blk.id,
+            "clinica_slug": blk.clinica_slug,
+            "tutor_telefono": blk.tutor_telefono,
+            "paciente_nombre": blk.paciente_nombre,
+            "card_id": blk.card_id,
+            "indicaciones_personalizadas": blk.indicaciones_personalizadas,
+        },
+    }
+
+
+@app.delete("/api/v1/covet/educacion/blocks/{block_id}")
+def eliminar_bloqueo_paciente(block_id: int, db: Session = Depends(get_db)):
+    blk = db.query(PatientCardBlockDB).filter(PatientCardBlockDB.id == block_id).first()
+    if not blk:
+        raise HTTPException(status_code=404, detail="Bloqueo no encontrado.")
+    blk.activo = False
+    db.commit()
+    return {"status": "DELETED", "id": block_id}
+
+
+def _normalize_search_text(txt: str) -> str:
+    import re, unicodedata
+    norm = unicodedata.normalize("NFKD", str(txt or "").lower())
+    no_accents = "".join(ch for ch in norm if not unicodedata.combining(ch))
+    return re.sub(r"[^\w\s]", " ", no_accents)
+
+
+def _handle_educational_card_match(
+    db: Session,
+    clinica_slug: str,
+    clean_phone: str,
+    raw_from: str,
+    lower_text: str,
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+) -> List[Dict[str, Any]]:
+    """
+    Si el tutor pregunta algo que coincide con palabras clave de una lámina aprobada del doctor:
+    - Si el paciente tiene bloqueo activo -> responde SOLO con las indicaciones personalizadas escritas por el doctor.
+    - Si no está bloqueado -> envía la imagen de la lámina aprobada al instante.
+    """
+    cards = (
+        db.query(DoctorEducationalCardDB)
+        .filter(
+            DoctorEducationalCardDB.clinica_slug == clinica_slug,
+            DoctorEducationalCardDB.activo.is_(True),
+        )
+        .all()
+    )
+    norm_msg = _normalize_search_text(lower_text)
+    msg_words = set(norm_msg.split())
+
+    matched_card: Optional[DoctorEducationalCardDB] = None
+    for c in cards:
+        kws = [_normalize_search_text(k).strip() for k in (c.keywords or "").split(",") if k.strip()]
+        for kw in kws:
+            kw_words = [w for w in kw.split() if len(w) >= 3]
+            if (kw and kw in norm_msg) or (kw_words and all(w in msg_words for w in kw_words)):
+                matched_card = c
+                break
+        if matched_card:
+            break
+
+    if not matched_card:
+        return []
+
+    block = (
+        db.query(PatientCardBlockDB)
+        .filter(
+            PatientCardBlockDB.clinica_slug == clinica_slug,
+            PatientCardBlockDB.tutor_telefono == clean_phone,
+            PatientCardBlockDB.activo.is_(True),
+            (PatientCardBlockDB.card_id == matched_card.id) | (PatientCardBlockDB.card_id.is_(None)),
+        )
+        .order_by(PatientCardBlockDB.card_id.desc().nullslast())
+        .first()
+    )
+    if block:
+        return [
+            send_whatsapp_cloud_message(
+                raw_from,
+                {
+                    "type": "text",
+                    "text": {
+                        "body": (
+                            f"🩺 *Indicaciones personalizadas de {tenant_cfg['nombre_doctora']} para {block.paciente_nombre}:*\n\n"
+                            f"{block.indicaciones_personalizadas}\n\n"
+                            "_Nota: este paciente tiene indicaciones médicas particulares en lugar de la guía general._"
+                        )[:1020]
+                    },
+                },
+                tenant_cfg=tenant_cfg,
+                incoming_phone_number_id=incoming_phone_id,
+            )
+        ]
+
+    img_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/educacion/cards/{matched_card.id}.png"
+    return [
+        send_whatsapp_cloud_message(
+            raw_from,
+            {
+                "type": "image",
+                "image": {
+                    "link": img_url,
+                    "caption": f"🌸 *{matched_card.titulo}* — {matched_card.firma_texto or tenant_cfg['nombre_doctora']}",
+                },
+            },
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_id,
+        )
+    ]
+
 
 
 

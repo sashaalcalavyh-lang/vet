@@ -1259,6 +1259,7 @@ tabBtns.forEach(btn => {
 
     if (targetTab === 'tab-agenda') loadAppointmentsData();
     else if (targetTab === 'tab-history') loadFichesHistory();
+    else if (targetTab === 'tab-educacion' && typeof loadEducacionTabData === 'function') loadEducacionTabData();
   });
 });
 
@@ -1946,11 +1947,26 @@ formSoapReview.addEventListener('submit', async (e) => {
 
     const vetQuery = activeVetSlug ? `&vet=${encodeURIComponent(activeVetSlug)}` : '';
     const pdfHref = `https://vet-api.142.132.233.38.sslip.io/api/v1/covet/fiches/${ficheId}/receta-pdf?auto_print=1${vetQuery}`;
+    const binPdfHref = `${API_BASE}/api/v1/covet/fiches/${ficheId}/receta.pdf${activeVetSlug ? `?vet=${encodeURIComponent(activeVetSlug)}` : ''}`;
 
     // Actualizamos campos del modal de éxito
     if (modalSuccessPaciente) modalSuccessPaciente.textContent = payload.paciente_nombre || 'Paciente';
     if (modalSuccessTutor) modalSuccessTutor.textContent = payload.tutor_nombre || 'Tutor';
     if (modalSuccessPhone) modalSuccessPhone.textContent = payload.tutor_telefono || '--';
+    const modalSuccessSub = document.getElementById('modal-success-subtitle');
+    if (modalSuccessSub) {
+      if (resData.receta_wa_status === 'SENT_AUTO_24H') {
+        modalSuccessSub.textContent = '✅ Receta PDF oficial enviada automáticamente al WhatsApp del tutor (ventana 24h gratis).';
+      } else if (resData.receta_wa_status === 'PENDING_24H_WINDOW') {
+        modalSuccessSub.textContent = '📲 Ventana 24h cerrada: muestra tu QR al tutor para envío automático apenas diga "Hola", o envíala por tu WhatsApp ($0).';
+      } else {
+        modalSuccessSub.textContent = 'La atención fue guardada en PostgreSQL.';
+      }
+    }
+    const btnSuccessDownloadBinPdf = document.getElementById('btn-success-download-bin-pdf');
+    if (btnSuccessDownloadBinPdf) {
+      btnSuccessDownloadBinPdf.href = binPdfHref;
+    }
     if (btnSuccessDownloadPdf) {
       btnSuccessDownloadPdf.href = pdfHref;
     }
@@ -4112,6 +4128,278 @@ document.querySelectorAll('.zf-method-card').forEach(btn => {
     guardText.innerHTML = '<strong>Guardia Digital Nocturna / Fin de Semana Activa:</strong> Aunque la consulta presencial esté cerrada a esta hora, deja tu cupo reservado ahora mismo en &lt; 60 seg para primera hora.';
   }
 })();
+
+// ========================================================
+// 9. TAB 4: FIRMA MANUSCRITA, QR TUTOR 24H, LÁMINAS Y BLOQUEOS
+// ========================================================
+const sigCanvas = document.getElementById('vet-signature-canvas');
+const btnClearSignature = document.getElementById('btn-clear-signature');
+const btnSaveSignature = document.getElementById('btn-save-signature');
+const inputSigRegistro = document.getElementById('vet-sig-registro');
+const savedSigPreviewWrap = document.getElementById('vet-saved-sig-preview-wrap');
+const savedSigPreviewImg = document.getElementById('vet-saved-sig-preview');
+const vetQrImg = document.getElementById('vet-qr-img');
+const btnDownloadVetQr = document.getElementById('btn-download-vet-qr');
+const btnCopyVetQrLink = document.getElementById('btn-copy-vet-qr-link');
+const formEduCard = document.getElementById('form-edu-card');
+const eduCardsGallery = document.getElementById('edu-cards-gallery');
+const formPatientBlock = document.getElementById('form-patient-block');
+const blockCardSelect = document.getElementById('block-card-select');
+const patientBlocksList = document.getElementById('patient-blocks-list');
+
+let sigHasStrokes = false;
+let currentVetWaLink = '';
+
+(function initSignatureCanvas() {
+  if (!sigCanvas) return;
+  const ctx = sigCanvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, sigCanvas.width, sigCanvas.height);
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  let drawing = false;
+  const getPos = (e) => {
+    const rect = sigCanvas.getBoundingClientRect();
+    const scaleX = sigCanvas.width / rect.width;
+    const scaleY = sigCanvas.height / rect.height;
+    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+  };
+
+  sigCanvas.addEventListener('pointerdown', (e) => {
+    drawing = true;
+    sigHasStrokes = true;
+    const p = getPos(e);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    sigCanvas.setPointerCapture(e.pointerId);
+  });
+  sigCanvas.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const p = getPos(e);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  });
+  const stopDraw = () => { drawing = false; };
+  sigCanvas.addEventListener('pointerup', stopDraw);
+  sigCanvas.addEventListener('pointercancel', stopDraw);
+
+  if (btnClearSignature) {
+    btnClearSignature.addEventListener('click', () => {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, sigCanvas.width, sigCanvas.height);
+      sigHasStrokes = false;
+    });
+  }
+})();
+
+async function loadEducacionTabData() {
+  const slug = activeVetSlug || 'dra-daniela-alcazar';
+  try {
+    const [sigRes, cardsRes, blocksRes] = await Promise.all([
+      fetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`).catch(() => null),
+      fetch(`${API_BASE}/api/v1/covet/educacion/cards?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null),
+      fetch(`${API_BASE}/api/v1/covet/educacion/blocks?clinica_slug=${encodeURIComponent(slug)}`).catch(() => null)
+    ]);
+
+    if (sigRes && sigRes.ok) {
+      const sData = await sigRes.json();
+      if (inputSigRegistro && sData.registro_profesional) inputSigRegistro.value = sData.registro_profesional;
+      if (sData.firma_base64 && savedSigPreviewImg && savedSigPreviewWrap) {
+        savedSigPreviewImg.src = `data:image/png;base64,${sData.firma_base64}`;
+        savedSigPreviewWrap.classList.remove('hidden');
+      }
+      const qrUrl = sData.qr_png_url || `${API_BASE}/api/v1/covet/whatsapp/qr/${encodeURIComponent(slug)}.png`;
+      if (vetQrImg) vetQrImg.src = qrUrl;
+      if (btnDownloadVetQr) btnDownloadVetQr.href = qrUrl;
+      currentVetWaLink = sData.wa_chat_link || '';
+    }
+
+    const cardsData = cardsRes && cardsRes.ok ? await cardsRes.json() : { cards: [] };
+    const cards = Array.isArray(cardsData.cards) ? cardsData.cards : [];
+    renderEduCardsGallery(cards);
+
+    const blocksData = blocksRes && blocksRes.ok ? await blocksRes.json() : { blocks: [] };
+    renderPatientBlocksList(Array.isArray(blocksData.blocks) ? blocksData.blocks : [], cards);
+  } catch (err) {
+    console.warn('Error cargando pestaña Educación/Firma:', err);
+  }
+}
+
+function renderEduCardsGallery(cards) {
+  if (blockCardSelect) {
+    blockCardSelect.innerHTML = `<option value="">🚫 Todas las láminas generales</option>` +
+      cards.map(c => `<option value="${c.id}">🖼️ ${escapeHtml(c.titulo)}</option>`).join('');
+  }
+  if (!eduCardsGallery) return;
+  if (!cards.length) {
+    eduCardsGallery.innerHTML = `<p style="font-size:0.84rem; color:var(--text-dim);">Aún no hay láminas aprobadas para esta clínica.</p>`;
+    return;
+  }
+  eduCardsGallery.innerHTML = cards.map(c => `
+    <div class="glass-panel" style="padding:0.6rem; border-radius:10px; border:1px solid rgba(233,30,99,0.22);">
+      <img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.titulo)}" style="width:100%; border-radius:8px; margin-bottom:0.45rem; border:1px solid #f1f5f9;">
+      <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(c.titulo)}</div>
+      <div style="font-size:0.78rem; color:var(--text-dim); margin:0.2rem 0;">🔑 ${escapeHtml(c.keywords)}</div>
+      <button type="button" class="btn-del-edu-card" data-card-id="${c.id}"
+        style="margin-top:0.35rem; background:none; border:1px solid rgba(239,68,68,0.4); color:#dc2626; border-radius:6px; padding:0.25rem 0.5rem; font-size:0.76rem; cursor:pointer;">
+        🗑️ Eliminar
+      </button>
+    </div>
+  `).join('');
+
+  eduCardsGallery.querySelectorAll('.btn-del-edu-card').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await fetch(`${API_BASE}/api/v1/covet/educacion/cards/${btn.dataset.cardId}`, { method: 'DELETE' });
+      loadEducacionTabData();
+      showToast('Lámina eliminada.', 'info');
+    });
+  });
+}
+
+function renderPatientBlocksList(blocks, cards) {
+  if (!patientBlocksList) return;
+  if (!blocks.length) {
+    patientBlocksList.innerHTML = `<p style="font-size:0.84rem; color:var(--text-dim);">Sin bloqueos activos: todos los pacientes reciben tus láminas aprobadas.</p>`;
+    return;
+  }
+  const cardMap = new Map(cards.map(c => [c.id, c.titulo]));
+  patientBlocksList.innerHTML = blocks.map(b => `
+    <div class="appointment-item" style="border-left:4px solid #be185d;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+        <strong>🐾 ${escapeHtml(b.paciente_nombre)} (${escapeHtml(b.tutor_telefono)})</strong>
+        <button type="button" class="btn-del-block" data-block-id="${b.id}" style="background:none; border:none; color:#059669; font-weight:700; cursor:pointer;">🔓 Desbloquear</button>
+      </div>
+      <div style="font-size:0.8rem; color:var(--text-dim); margin:0.2rem 0;">
+        Lámina bloqueada: <strong>${b.card_id ? escapeHtml(cardMap.get(b.card_id) || `Lámina #${b.card_id}`) : 'Todas las láminas generales'}</strong>
+      </div>
+      <div style="font-size:0.84rem;">🩺 <strong>Responder con:</strong> ${escapeHtml(b.indicaciones_personalizadas)}</div>
+    </div>
+  `).join('');
+
+  patientBlocksList.querySelectorAll('.btn-del-block').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await fetch(`${API_BASE}/api/v1/covet/educacion/blocks/${btn.dataset.blockId}`, { method: 'DELETE' });
+      loadEducacionTabData();
+      showToast('Bloqueo levantado: el paciente vuelve a recibir láminas generales.', 'success');
+    });
+  });
+}
+
+if (btnSaveSignature) {
+  btnSaveSignature.addEventListener('click', async () => {
+    const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const firmaDataUrl = sigHasStrokes && sigCanvas ? sigCanvas.toDataURL('image/png') : null;
+    const regVal = inputSigRegistro ? inputSigRegistro.value.trim() : '';
+    btnSaveSignature.disabled = true;
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firma_base64: firmaDataUrl, registro_profesional: regVal || null })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      showToast('✍️ Firma manuscrita guardada en CoVet para tus recetas y láminas.', 'success');
+      loadEducacionTabData();
+    } catch (err) {
+      showToast(`Error guardando firma: ${err.message}`, 'error');
+    } finally {
+      btnSaveSignature.disabled = false;
+    }
+  });
+}
+
+if (btnCopyVetQrLink) {
+  btnCopyVetQrLink.addEventListener('click', async () => {
+    if (!currentVetWaLink) return;
+    try {
+      await navigator.clipboard.writeText(currentVetWaLink);
+      showToast('🔗 Link del QR copiado al portapapeles.', 'success');
+    } catch (_) {
+      showToast(currentVetWaLink, 'info');
+    }
+  });
+}
+
+if (formEduCard) {
+  formEduCard.addEventListener('submit', async () => {
+    const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const titulo = document.getElementById('edu-card-titulo')?.value.trim() || '';
+    const categoria = document.getElementById('edu-card-categoria')?.value.trim() || 'Cuidados';
+    const keywords = document.getElementById('edu-card-keywords')?.value.trim() || '';
+    const bulletsRaw = document.getElementById('edu-card-bullets')?.value || '';
+    const fileInput = document.getElementById('edu-card-file');
+    if (!titulo || !keywords) {
+      showToast('Completa Título y Palabras clave.', 'warning');
+      return;
+    }
+
+    let imageB64 = null;
+    if (fileInput && fileInput.files && fileInput.files[0]) {
+      imageB64 = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(fileInput.files[0]);
+      });
+    }
+
+    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/cards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clinica_slug: slug,
+        titulo,
+        categoria,
+        keywords,
+        bullet_points: bulletsRaw.split('\n').map(s => s.trim()).filter(Boolean),
+        image_base64: imageB64
+      })
+    });
+    if (!res.ok) {
+      showToast('No se pudo guardar la lámina.', 'error');
+      return;
+    }
+    formEduCard.reset();
+    showToast('🖼️ Lámina educativa guardada y lista para WhatsApp.', 'success');
+    loadEducacionTabData();
+  });
+}
+
+if (formPatientBlock) {
+  formPatientBlock.addEventListener('submit', async () => {
+    const slug = activeVetSlug || 'dra-daniela-alcazar';
+    const petName = document.getElementById('block-paciente-nombre')?.value.trim() || '';
+    const phone = document.getElementById('block-tutor-telefono')?.value.trim() || '';
+    const cardIdRaw = blockCardSelect ? blockCardSelect.value : '';
+    const indicaciones = document.getElementById('block-indicaciones')?.value.trim() || '';
+    if (!petName || !phone || indicaciones.length < 5) {
+      showToast('Completa Mascota, WhatsApp e Indicaciones personalizadas (obligatorio).', 'warning');
+      return;
+    }
+    const res = await fetch(`${API_BASE}/api/v1/covet/educacion/blocks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clinica_slug: slug,
+        paciente_nombre: petName,
+        tutor_telefono: phone,
+        card_id: cardIdRaw ? parseInt(cardIdRaw, 10) : null,
+        indicaciones_personalizadas: indicaciones
+      })
+    });
+    if (!res.ok) {
+      showToast('No se pudo guardar el bloqueo.', 'error');
+      return;
+    }
+    formPatientBlock.reset();
+    showToast(`🔒 Bloqueo guardado para ${petName} con sus indicaciones personalizadas.`, 'success');
+    loadEducacionTabData();
+  });
+}
+
 
 
 
