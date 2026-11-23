@@ -5463,6 +5463,213 @@ def build_wa_main_menu_for_session(
     )
 
 
+def build_wa_welcome_banner_image_message(
+    profile_name: str = "Tutor(a)",
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+    banner_url: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Construye el Mensaje 1 de bienvenida: imagen del banner del doctor correspondiente
+    con saludo breve invitando a elegir abajo en la Lista Desplegable Interactiva.
+    """
+    clean_url = (banner_url or "").strip()
+    if not clean_url.startswith("https://"):
+        return None
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    saludo_emoji = "🌸" if "daniela" in (t.get("clinica_slug") or "") else "🐾"
+    caption = (
+        f"¡Hola *{profile_name}*! {saludo_emoji} Bienvenido(a) a *{t['nombre_doctora']}*.\n\n"
+        "Aquí abajo puedes escoger lo que necesitas de forma más sencilla 👇"
+    )[:1000]
+    return {
+        "type": "image",
+        "image": {
+            "link": clean_url,
+            "caption": caption,
+        },
+    }
+
+
+def build_wa_welcome_list_message(
+    profile_name: str = "Tutor(a)",
+    tenant_cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Construye el Mensaje 2 de bienvenida (y menú reutilizable): Lista Desplegable Interactiva
+    adaptada dinámicamente a las tarifas y especies de cualquier perfil médico.
+    """
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    p_dom = format_clp(t.get("precio_domicilio_clp", 25000))
+    p_tel = format_clp(t.get("precio_telemedicina_clp", 15000))
+    p_mem = format_clp(t.get("precio_membresia_clp", 8990))
+    incluye_exoticos = t.get("incluye_exoticos", True)
+    care_desc = (
+        "Heno, nutrición y signos en conejos/exóticos"
+        if incluye_exoticos
+        else "Nutrición, hidratación y signos de alerta"
+    )
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "list",
+            "header": {
+                "type": "text",
+                "text": "🐾 ¿En qué te ayudamos hoy?",
+            },
+            "body": {
+                "text": (
+                    f"Hola *{profile_name}*, toca *📋 Ver opciones* para elegir atención, "
+                    "ficha web, plan mensual o tu carné 24/7:"
+                )[:1020]
+            },
+            "footer": {
+                "text": f"{t['nombre_doctora'][:38]} • Atención 24/7",
+            },
+            "action": {
+                "button": "📋 Ver opciones",
+                "sections": [
+                    {
+                        "title": "Atención Clínica",
+                        "rows": [
+                            {
+                                "id": "BTN_TRIAJE_CITA",
+                                "title": "🩺 Agendar o Triaje IA",
+                                "description": f"Domicilio ({p_dom}) o Telemedicina ({p_tel})"[:72],
+                            },
+                            {
+                                "id": "LIST_OPEN_FICHA",
+                                "title": "🌐 Abrir Ficha Web",
+                                "description": f"Ficha personalizada de {t['nombre_doctora']}"[:72],
+                            },
+                            {
+                                "id": "LIST_CUIDADOS",
+                                "title": "🐰 Guía de Cuidados" if incluye_exoticos else "🐶 Guía de Cuidados",
+                                "description": care_desc[:72],
+                            },
+                        ],
+                    },
+                    {
+                        "title": "Membresía y Carné 24/7",
+                        "rows": [
+                            {
+                                "id": "BTN_MEMBRESIA_8990",
+                                "title": f"💖 Plan Cuidado {p_mem}"[:24],
+                                "description": "Vacunas anuales + 1 visita domicilio gratis"[:72],
+                            },
+                            {
+                                "id": "BTN_HISTORIAL_24_7",
+                                "title": "📋 Mi Carné y PDF",
+                                "description": "Ver historial clínico y descargar PDF"[:72],
+                            },
+                            {
+                                "id": "BTN_HABLAR_HUMANO",
+                                "title": "📞 Hablar con Doctora",
+                                "description": "Contacto directo para urgencias o dudas"[:72],
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+
+
+def _send_delayed_whatsapp_message(
+    recipient_phone: str,
+    message_payload: Dict[str, Any],
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_number_id: Optional[str],
+    delay_seconds: float = 2.5,
+) -> None:
+    """Envía un mensaje tras una breve pausa para garantizar orden visual tras un banner de imagen."""
+    if delay_seconds > 0:
+        time.sleep(delay_seconds)
+    send_whatsapp_cloud_message(
+        recipient_phone,
+        message_payload,
+        tenant_cfg=tenant_cfg,
+        incoming_phone_number_id=incoming_phone_number_id,
+    )
+
+
+def dispatch_wa_welcome_sequence_for_session(
+    raw_from: str,
+    profile_name: str,
+    tenant_cfg: Dict[str, Any],
+    db: Optional[Session],
+    session_is_new: bool,
+    previous_updated_at: Optional[datetime.datetime],
+    session_ctx: Dict[str, Any],
+    incoming_phone_number_id: Optional[str],
+    background_tasks: Optional[BackgroundTasks],
+    now: Optional[datetime.datetime] = None,
+    force_banner: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Envía la secuencia de bienvenida multi-veterinaria respetando el orden estricto:
+    1) En el primer contacto o tras >= 15 días sin escribir (`updated_at`), envía PRIMERO
+       el banner del doctor con un saludo breve y LUEGO la Lista Desplegable Interactiva.
+    2) Si escribió dentro de los últimos 15 días, envía solo la Lista Desplegable Interactiva.
+    """
+    current_now = now or datetime.datetime.utcnow()
+    clinica_slug = tenant_cfg["clinica_slug"]
+    show_banner = force_banner or should_show_welcome_banner(
+        session_is_new=session_is_new,
+        previous_updated_at=previous_updated_at,
+        session_ctx=session_ctx,
+        clinica_slug=clinica_slug,
+        now=current_now,
+    )
+    list_msg = build_wa_welcome_list_message(profile_name=profile_name, tenant_cfg=tenant_cfg)
+    dispatches: List[Dict[str, Any]] = []
+
+    if show_banner:
+        banner_url = get_tenant_banner_url(clinica_slug, db=db, tenant_cfg=tenant_cfg)
+        banner_msg = build_wa_welcome_banner_image_message(
+            profile_name=profile_name,
+            tenant_cfg=tenant_cfg,
+            banner_url=banner_url,
+        )
+        if banner_msg:
+            mark_welcome_banner_shown(session_ctx, clinica_slug, current_now)
+            dispatches.append(
+                send_whatsapp_cloud_message(
+                    raw_from,
+                    banner_msg,
+                    tenant_cfg=tenant_cfg,
+                    incoming_phone_number_id=incoming_phone_number_id,
+                )
+            )
+            if background_tasks is not None:
+                background_tasks.add_task(
+                    _send_delayed_whatsapp_message,
+                    raw_from,
+                    list_msg,
+                    tenant_cfg,
+                    incoming_phone_number_id,
+                    2.5,
+                )
+                dispatches.append(
+                    {
+                        "dispatched_to_meta": True,
+                        "scheduled_after_seconds": 2.5,
+                        "clinica_slug": clinica_slug,
+                        "payload": list_msg,
+                    }
+                )
+                return dispatches
+
+    dispatches.append(
+        send_whatsapp_cloud_message(
+            raw_from,
+            list_msg,
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_number_id,
+        )
+    )
+    return dispatches
+
+
 def build_wa_membership_card_interactive(
     tenant_cfg: Optional[Dict[str, Any]] = None,
     card_image_url: Optional[str] = None,
@@ -6140,21 +6347,6 @@ def handle_meta_whatsapp_webhook(
                     ctx["dev_tenant_override"] = arg
 
                 active_tenant = resolve_whatsapp_vet_tenant(incoming_phone_id, ctx)
-                menu_payload = build_wa_main_menu_for_session(
-                    profile_name=profile_name,
-                    tenant_cfg=active_tenant,
-                    db=db,
-                    session_is_new=session_is_new,
-                    previous_updated_at=previous_updated_at,
-                    session_ctx=ctx,
-                    now=ahora,
-                    force_banner=is_banner_preview,
-                )
-                session_row.context_json = dict(ctx)
-                session_row.current_step = "MAIN_MENU"
-                session_row.updated_at = ahora
-                db.commit()
-
                 if not is_banner_preview:
                     outbound_dispatches.append(
                         send_whatsapp_cloud_message(
@@ -6168,7 +6360,7 @@ def handle_meta_whatsapp_webhook(
                                         f"• *Especies:* {', '.join(active_tenant['especies_habilitadas'])}\n"
                                         f"• *Domicilio:* {format_clp(active_tenant['precio_domicilio_clp'])} | *Telemedicina:* {format_clp(active_tenant['precio_telemedicina_clp'])}\n"
                                         f"• *Phone Number ID detectado:* `{incoming_phone_id or 'SANDBOX_DEFAULT'}`\n\n"
-                                        "_A continuación se despliega el menú nativo tal como lo verán los pacientes de esta doctora:_"
+                                        "_A continuación se despliega la bienvenida tal como la verán los pacientes de esta doctora:_"
                                     )
                                 }
                             },
@@ -6176,17 +6368,27 @@ def handle_meta_whatsapp_webhook(
                             incoming_phone_number_id=incoming_phone_id
                         )
                     )
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        menu_payload,
-                        tenant_cfg=active_tenant,
-                        incoming_phone_number_id=incoming_phone_id
-                    )
+                seq_dispatches = dispatch_wa_welcome_sequence_for_session(
+                    raw_from=raw_from,
+                    profile_name=profile_name,
+                    tenant_cfg=active_tenant,
+                    db=db,
+                    session_is_new=session_is_new,
+                    previous_updated_at=previous_updated_at,
+                    session_ctx=ctx,
+                    incoming_phone_number_id=incoming_phone_id,
+                    background_tasks=background_tasks,
+                    now=ahora,
+                    force_banner=is_banner_preview,
                 )
+                session_row.context_json = dict(ctx)
+                session_row.current_step = "MAIN_MENU"
+                session_row.updated_at = ahora
+                db.commit()
+                outbound_dispatches.extend(seq_dispatches)
                 continue
 
-            if lower_text.startswith("/flow") and not lower_text.startswith("/flowmeta"):
+            if action_id == "LIST_OPEN_FICHA" or (lower_text.startswith("/flow") and not lower_text.startswith("/flowmeta")):
                 parts_flow = lower_text.split()
                 arg_flow = parts_flow[1] if len(parts_flow) > 1 else ""
                 if arg_flow in ("daniela", "dra-daniela-alcazar", "1"):
@@ -6377,33 +6579,29 @@ def handle_meta_whatsapp_webhook(
                 and not any(k in lower_text for k in urgent_opening_keywords)
             )
             if is_explicit_menu or is_first_or_15d_welcome:
-                menu_payload = build_wa_main_menu_for_session(
+                seq_dispatches = dispatch_wa_welcome_sequence_for_session(
+                    raw_from=raw_from,
                     profile_name=profile_name,
                     tenant_cfg=tenant_cfg,
                     db=db,
                     session_is_new=session_is_new,
                     previous_updated_at=previous_updated_at,
                     session_ctx=ctx,
+                    incoming_phone_number_id=incoming_phone_id,
+                    background_tasks=background_tasks,
                     now=ahora,
                 )
                 session_row.context_json = dict(ctx)
                 session_row.current_step = "MAIN_MENU"
                 session_row.updated_at = ahora
                 db.commit()
-                outbound_dispatches.append(
-                    send_whatsapp_cloud_message(
-                        raw_from,
-                        menu_payload,
-                        tenant_cfg=tenant_cfg,
-                        incoming_phone_number_id=incoming_phone_id
-                    )
-                )
+                outbound_dispatches.extend(seq_dispatches)
                 continue
 
             # =========================================================
             # TARJETA DE CUIDADOS CON IMAGEN PERSONALIZADA Y CARNÉ PDF
             # =========================================================
-            if lower_text.startswith("/cuidados") or (
+            if action_id == "LIST_CUIDADOS" or lower_text.startswith("/cuidados") or (
                 not action_id
                 and step == "MAIN_MENU"
                 and any(w in lower_text for w in ["cuidado", "heno", "alimenta"])
@@ -7101,27 +7299,23 @@ def handle_meta_whatsapp_webhook(
                 continue
 
             # Fallback amigable: mostrar Menú Principal Interactivo de la doctora activa
-            fallback_menu = build_wa_main_menu_for_session(
+            fallback_dispatches = dispatch_wa_welcome_sequence_for_session(
+                raw_from=raw_from,
                 profile_name=profile_name,
                 tenant_cfg=tenant_cfg,
                 db=db,
                 session_is_new=session_is_new,
                 previous_updated_at=previous_updated_at,
                 session_ctx=ctx,
+                incoming_phone_number_id=incoming_phone_id,
+                background_tasks=background_tasks,
                 now=ahora,
             )
             session_row.context_json = dict(ctx)
             session_row.current_step = "MAIN_MENU"
             session_row.updated_at = ahora
             db.commit()
-            outbound_dispatches.append(
-                send_whatsapp_cloud_message(
-                    raw_from,
-                    fallback_menu,
-                    tenant_cfg=tenant_cfg,
-                    incoming_phone_number_id=incoming_phone_id
-                )
-            )
+            outbound_dispatches.extend(fallback_dispatches)
 
     return {
         "status": "PROCESSED_NATIVE_WHATSAPP",
