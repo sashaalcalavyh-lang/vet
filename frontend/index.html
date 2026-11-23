@@ -1559,6 +1559,24 @@
             </div>
           </div>
 
+          <!-- Pines GPS WhatsApp (Clínica / Retiro y Urgencias 24h Aliadas) -->
+          <div class="branding-form-grid" style="margin-top: 0.75rem;">
+            <div class="brand-form-group">
+              <label for="brand-input-clinic-pin-coords">📍 Pin Clínica o Punto de Retiro (Opcional)</label>
+              <input type="text" id="brand-input-clinic-pin-name" class="clinical-input" placeholder="Nombre lugar (ej: Consulta Providencia)" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-clinic-pin-addr" class="clinical-input" placeholder="Dirección referencial" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-clinic-pin-coords" class="clinical-input" placeholder="-33.4263, -70.6174 o link Google Maps" />
+              <small class="brand-field-hint">Si un tutor pregunta "¿dónde quedan?" por WhatsApp, el bot enviará este mapa.</small>
+            </div>
+            <div class="brand-form-group">
+              <label for="brand-input-emerg-pin-coords">🚨 Pin Centro Urgencias 24h Aliado (Opcional)</label>
+              <input type="text" id="brand-input-emerg-pin-name" class="clinical-input" placeholder="Nombre clínica 24h (ej: Urgencia Vet Santiago)" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-emerg-pin-addr" class="clinical-input" placeholder="Dirección centro 24h" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-emerg-pin-coords" class="clinical-input" placeholder="-33.4400, -70.6500 o link Google Maps" />
+              <small class="brand-field-hint">Si el triaje IA detecta urgencia roja grave, envía este mapa automáticamente.</small>
+            </div>
+          </div>
+
           <!-- Botón de Envío -->
           <div class="branding-actions-submit">
             <button type="button" class="btn-primary-action btn-save-branding" id="btn-save-branding">

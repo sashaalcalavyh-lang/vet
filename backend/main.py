@@ -288,6 +288,8 @@ class ClinicaMarcaDB(Base):
     logo_url = Column(Text, nullable=True)
     flow_banner_base64 = Column(Text, nullable=True)
     flow_banner_url = Column(Text, nullable=True)
+    clinic_location_json = Column(JSONB, nullable=True)
+    emergency_location_json = Column(JSONB, nullable=True)
     whatsapp_contacto = Column(String(20), nullable=True)
     mensaje_bienvenida = Column(String(200), nullable=True)
     plan = Column(String(30), default="PRO_WHITE_LABEL")
@@ -444,6 +446,8 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE citas ADD COLUMN IF NOT EXISTS clinica_slug VARCHAR(60);"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_base64 TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS flow_banner_url TEXT;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS clinic_location_json JSONB;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS emergency_location_json JSONB;"))
 
             # Tabla aislada de auditoría ARCO (Defensa legal con HMAC)
             conn.execute(text("""
@@ -1759,6 +1763,7 @@ _n8n_stop_event = threading.Event()
 @app.on_event("startup")
 def on_startup():
     init_db()
+    _sync_whatsapp_tenants_from_db()
     purge_legacy_audio_dirs()
     recover_interrupted_fiches()
     threading.Thread(
@@ -4007,6 +4012,40 @@ HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
 SLUG_PATTERN = r"^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$"
 
 
+class LocationPinSchema(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=200)
+    latitude: Optional[float] = Field(default=None)
+    longitude: Optional[float] = Field(default=None)
+    coords_or_url: Optional[str] = Field(default=None, max_length=500)
+
+
+def _normalize_location_pin(pin_data: Optional[Union[Dict[str, Any], "LocationPinSchema"]]) -> Optional[Dict[str, Any]]:
+    """Convierte coordenadas directas o URL de Google Maps (`@lat,lon` / `q=lat,lon`) en pin WhatsApp válido."""
+    if not pin_data:
+        return None
+    raw = pin_data.model_dump() if isinstance(pin_data, BaseModel) else dict(pin_data)
+    lat = raw.get("latitude")
+    lon = raw.get("longitude")
+    coords_str = str(raw.get("coords_or_url") or "").strip()
+    if (lat is None or lon is None) and coords_str:
+        import re
+        m = re.search(r"(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)", coords_str)
+        if m:
+            lat = float(m.group(1))
+            lon = float(m.group(2))
+    if lat is None or lon is None:
+        return None
+    name = str(raw.get("name") or "").strip()[:120] or "Ubicación CoVet"
+    address = str(raw.get("address") or "").strip()[:200] or f"{lat:.5f}, {lon:.5f}"
+    return {
+        "name": name,
+        "address": address,
+        "latitude": float(lat),
+        "longitude": float(lon),
+    }
+
+
 class BrandingUpsert(BaseModel):
     """Configuración de marca que el SuperAdmin asigna a un veterinario con plan white-label."""
     nombre_fantasia: str = Field(..., min_length=2, max_length=120, example="Dra. Carolina · Veterinaria a Domicilio")
@@ -4018,6 +4057,8 @@ class BrandingUpsert(BaseModel):
     logo_url: Optional[str] = Field(None, max_length=500, pattern=r"^https://")
     flow_banner_base64: Optional[str] = Field(None, max_length=450000)
     flow_banner_url: Optional[str] = Field(None, max_length=500, pattern=r"^https://")
+    clinic_location: Optional[LocationPinSchema] = None
+    emergency_location: Optional[LocationPinSchema] = None
     whatsapp_contacto: Optional[str] = Field(None, max_length=20)
     mensaje_bienvenida: Optional[str] = Field(None, max_length=200)
     plan: str = Field("PRO_WHITE_LABEL", max_length=30)
@@ -4038,6 +4079,8 @@ def _branding_public(m: ClinicaMarcaDB) -> Dict[str, Any]:
         "logo_url": m.logo_url,
         "flow_banner_url": m.flow_banner_url,
         "has_flow_banner": bool(m.flow_banner_base64),
+        "clinic_location": m.clinic_location_json,
+        "emergency_location": m.emergency_location_json,
         "whatsapp_contacto": m.whatsapp_contacto,
         "mensaje_bienvenida": m.mensaje_bienvenida,
         "dpa_vigente": bool(m.dpa_aceptado),
@@ -4085,12 +4128,19 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
 
     datos = req.model_dump()
     dpa_aceptado = datos.pop("dpa_aceptado")
+    clinic_pin_raw = datos.pop("clinic_location", None)
+    emergency_pin_raw = datos.pop("emergency_location", None)
     if datos.get("flow_banner_base64") is not None:
         datos["flow_banner_base64"] = _clean_flow_base64(datos["flow_banner_base64"]) or None
     for campo, valor in datos.items():
         if campo in ("flow_banner_base64", "flow_banner_url") and valor is None:
             continue
         setattr(marca, campo, valor)
+
+    if clinic_pin_raw is not None:
+        marca.clinic_location_json = _normalize_location_pin(clinic_pin_raw)
+    if emergency_pin_raw is not None:
+        marca.emergency_location_json = _normalize_location_pin(emergency_pin_raw)
 
     if dpa_aceptado and not marca.dpa_aceptado:
         marca.dpa_aceptado = True
@@ -4102,6 +4152,17 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
 
     db.commit()
     db.refresh(marca)
+
+    # Registrar/actualizar perfil en WHATSAPP_VET_TENANTS para que tenga GPS, banner, lista y recordatorios al instante
+    base_tenant = dict(WHATSAPP_VET_TENANTS.get(clean_slug) or WHATSAPP_VET_TENANTS["vet-piloto-2"])
+    base_tenant["clinica_slug"] = clean_slug
+    base_tenant["nombre_doctora"] = marca.nombre_fantasia
+    base_tenant["header_menu"] = f"🐾 {marca.nombre_fantasia[:42]} — 24/7"[:60]
+    if marca.whatsapp_contacto:
+        base_tenant["telefono_contacto"] = marca.whatsapp_contacto
+    if marca.flow_banner_url:
+        base_tenant["flow_banner_url"] = marca.flow_banner_url
+    WHATSAPP_VET_TENANTS[clean_slug] = base_tenant
     logger.info(f"[White-Label] Marca '{clean_slug}' guardada (DPA: {marca.dpa_aceptado}).")
     return {
         **_branding_public(marca),
@@ -6449,6 +6510,10 @@ def handle_meta_whatsapp_webhook(
             elif msg_type in ("image", "document"):
                 is_receipt_media = True
                 user_text = "[Comprobante de transferencia adjunto]"
+            elif msg_type == "location":
+                loc_obj = msg.get("location") or {}
+                action_id = "GPS_LOCATION_RECEIVED"
+                user_text = loc_obj.get("address") or loc_obj.get("name") or "Ubicación GPS compartida"
             elif msg_type == "interactive":
                 inter = msg.get("interactive") or {}
                 inter_type = inter.get("type")
@@ -6515,6 +6580,57 @@ def handle_meta_whatsapp_webhook(
                 )
                 outbound_dispatches.extend(rem_dispatches)
                 continue
+
+            if action_id == "GPS_LOCATION_RECEIVED":
+                gps_dispatches = handle_whatsapp_location_message(
+                    db=db,
+                    raw_from=raw_from,
+                    clean_phone=clean_phone,
+                    loc_obj=msg.get("location") or {},
+                    session_row=session_row,
+                    ctx=ctx,
+                    step=step,
+                    tenant_cfg=tenant_for_rem,
+                    incoming_phone_id=incoming_phone_id,
+                    ahora=ahora,
+                )
+                outbound_dispatches.extend(gps_dispatches)
+                continue
+
+            if (
+                not action_id
+                and step == "MAIN_MENU"
+                and any(w in lower_text for w in ["donde queda", "dónde queda", "donde atiende", "dónde atiende", "ubicacion", "ubicación", "direccion", "dirección", "mapa", "como llegar", "cómo llegar"])
+            ):
+                clinic_pin = _get_tenant_location_pin(db, tenant_for_rem["clinica_slug"], kind="clinic")
+                if clinic_pin:
+                    session_row.updated_at = ahora
+                    db.commit()
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            build_wa_location_pin_message(clinic_pin),
+                            tenant_cfg=tenant_for_rem,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    outbound_dispatches.append(
+                        send_whatsapp_cloud_message(
+                            raw_from,
+                            {
+                                "type": "text",
+                                "text": {
+                                    "body": (
+                                        f"📍 Aquí tienes la ubicación de *{clinic_pin['name']}* "
+                                        f"({clinic_pin['address']}) para abrir directo en Waze o Google Maps."
+                                    )
+                                },
+                            },
+                            tenant_cfg=tenant_for_rem,
+                            incoming_phone_number_id=incoming_phone_id,
+                        )
+                    )
+                    continue
 
             # =========================================================
             # COMANDOS DE DESARROLLADOR (/modo daniela | /modo vet2 | /banner)
@@ -7303,6 +7419,17 @@ def handle_meta_whatsapp_webhook(
                         incoming_phone_number_id=incoming_phone_id
                     )
                 )
+                if ai_eval.get("urgency_level") == "HIGH":
+                    emergency_pin = _get_tenant_location_pin(db, clinica_slug, kind="emergency")
+                    if emergency_pin:
+                        outbound_dispatches.append(
+                            send_whatsapp_cloud_message(
+                                raw_from,
+                                build_wa_location_pin_message(emergency_pin),
+                                tenant_cfg=tenant_cfg,
+                                incoming_phone_number_id=incoming_phone_id,
+                            )
+                        )
                 continue
 
             if action_id in ("MOD_DOMICILIO", "MOD_TELEMEDICINA"):
@@ -7483,6 +7610,34 @@ def handle_meta_whatsapp_webhook(
                         incoming_phone_number_id=incoming_phone_id
                     )
                 )
+                if modalidad == "DOMICILIO":
+                    loc_req_msg = build_wa_location_request_message(tenant_cfg)
+                    if background_tasks is not None:
+                        background_tasks.add_task(
+                            _send_delayed_whatsapp_message,
+                            raw_from,
+                            loc_req_msg,
+                            tenant_cfg,
+                            incoming_phone_id,
+                            1.8,
+                        )
+                        outbound_dispatches.append(
+                            {
+                                "dispatched_to_meta": True,
+                                "scheduled_after_seconds": 1.8,
+                                "clinica_slug": clinica_slug,
+                                "payload": loc_req_msg,
+                            }
+                        )
+                    else:
+                        outbound_dispatches.append(
+                            send_whatsapp_cloud_message(
+                                raw_from,
+                                loc_req_msg,
+                                tenant_cfg=tenant_cfg,
+                                incoming_phone_number_id=incoming_phone_id,
+                            )
+                        )
                 continue
 
             # Fallback amigable: mostrar Menú Principal Interactivo de la doctora activa
@@ -8443,6 +8598,7 @@ def marcar_recordatorio_manual_enviado(rem_id: int, db: Session = Depends(get_db
     return {"status": "UPDATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
 
 
+
 @app.post("/api/v1/covet/recordatorios/{rem_id}/retry-auto")
 def reintentar_envio_automatico_recordatorio(rem_id: int, db: Session = Depends(get_db)):
     """Intenta enviar el recordatorio vía WhatsApp API (si la ventana de 24h está abierta)."""
@@ -8479,6 +8635,167 @@ def actualizar_recordatorio_clinico(
     db.refresh(rem)
     within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
     return {"status": "UPDATED", "recordatorio": _serialize_reminder(rem, within_24h=within_24h)}
+
+
+# =============================================================
+# 19. UBICACIÓN GPS MULTI-TENANT (WAZE / MAPS & PINES DE CLÍNICA)
+# =============================================================
+
+def _sync_whatsapp_tenants_from_db() -> None:
+    """Hidrata en `WHATSAPP_VET_TENANTS` todos los perfiles médicos guardados en `clinicas_marca`."""
+    db = SessionLocal()
+    try:
+        marcas = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.activo.is_(True)).all()
+        for m in marcas:
+            clean_slug = (m.slug or "").strip().lower()
+            if not clean_slug:
+                continue
+            cfg = dict(WHATSAPP_VET_TENANTS.get(clean_slug) or WHATSAPP_VET_TENANTS["vet-piloto-2"])
+            cfg["clinica_slug"] = clean_slug
+            cfg["nombre_doctora"] = m.nombre_fantasia or cfg.get("nombre_doctora", clean_slug)
+            cfg["header_menu"] = f"🐾 {cfg['nombre_doctora'][:42]} — 24/7"[:60]
+            if m.whatsapp_contacto:
+                cfg["telefono_contacto"] = m.whatsapp_contacto
+            if m.flow_banner_url:
+                cfg["flow_banner_url"] = m.flow_banner_url
+            WHATSAPP_VET_TENANTS[clean_slug] = cfg
+    except Exception as exc:
+        logger.warning(f"[Multi-Tenant Sync] No se pudieron hidratar marcas desde DB: {exc}")
+    finally:
+        db.close()
+
+
+def _get_tenant_location_pin(
+    db: Session,
+    clinica_slug: Optional[str],
+    kind: str = "clinic",
+) -> Optional[Dict[str, Any]]:
+    slug = (clinica_slug or "").strip().lower()
+    if not slug:
+        return None
+    marca = db.query(ClinicaMarcaDB).filter(
+        ClinicaMarcaDB.slug == slug,
+        ClinicaMarcaDB.activo.is_(True),
+    ).first()
+    if not marca:
+        return None
+    raw_pin = marca.emergency_location_json if kind == "emergency" else marca.clinic_location_json
+    return _normalize_location_pin(raw_pin)
+
+
+def build_wa_location_request_message(tenant_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Solicita ubicación GPS nativa de WhatsApp (`location_request_message`) para visitas a domicilio."""
+    t = tenant_cfg or WHATSAPP_VET_TENANTS["dra-daniela-alcazar"]
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "location_request_message",
+            "body": {
+                "text": (
+                    f"📍 *Visita a Domicilio — {t['nombre_doctora']}*\n\n"
+                    "Si estás en parcela, condominio o quieres facilitar la llegada, toca *Enviar ubicación* abajo "
+                    "para que el mapa se abra directo en Waze / Google Maps 👇"
+                )[:1020]
+            },
+            "action": {"name": "send_location"},
+        },
+    }
+
+
+def build_wa_location_pin_message(pin: Dict[str, Any]) -> Dict[str, Any]:
+    """Construye un pin oficial `type: 'location'` de WhatsApp Cloud API."""
+    return {
+        "type": "location",
+        "location": {
+            "longitude": float(pin["longitude"]),
+            "latitude": float(pin["latitude"]),
+            "name": str(pin.get("name") or "Ubicación CoVet")[:120],
+            "address": str(pin.get("address") or "")[:200],
+        },
+    }
+
+
+def handle_whatsapp_location_message(
+    db: Session,
+    raw_from: str,
+    clean_phone: str,
+    loc_obj: Dict[str, Any],
+    session_row: WhatsAppSessionDB,
+    ctx: Dict[str, Any],
+    step: str,
+    tenant_cfg: Dict[str, Any],
+    incoming_phone_id: str,
+    ahora: datetime.datetime,
+) -> List[Dict[str, Any]]:
+    """Guarda el pin GPS enviado por el tutor en su cita activa/reciente y genera enlaces Waze/Maps."""
+    lat = loc_obj.get("latitude")
+    lon = loc_obj.get("longitude")
+    if lat is None or lon is None:
+        return []
+
+    lat_f = float(lat)
+    lon_f = float(lon)
+    loc_name = str(loc_obj.get("name") or "").strip()
+    loc_addr = str(loc_obj.get("address") or "").strip()
+    waze_url = f"https://waze.com/ul?ll={lat_f},{lon_f}&navigate=yes"
+    maps_url = f"https://www.google.com/maps/search/?api=1&query={lat_f},{lon_f}"
+
+    gps_payload = {
+        "latitude": lat_f,
+        "longitude": lon_f,
+        "name": loc_name,
+        "address": loc_addr,
+        "waze_url": waze_url,
+        "maps_url": maps_url,
+        "received_at": ahora.isoformat(),
+    }
+    ctx["last_gps_ubicacion"] = gps_payload
+
+    tutor = db.query(TutorDB).filter(TutorDB.telefono == clean_phone).first()
+    if tutor and (loc_addr or not tutor.direccion):
+        tutor.direccion = loc_addr or f"GPS {lat_f:.5f}, {lon_f:.5f}"
+
+    active_cita_id = ctx.get("active_cita_id")
+    cita = db.query(CitaDB).filter(CitaDB.id == active_cita_id).first() if active_cita_id else None
+    if not cita and tutor:
+        cita = (
+            db.query(CitaDB)
+            .join(PacienteDB, CitaDB.paciente_id == PacienteDB.id)
+            .filter(PacienteDB.tutor_id == tutor.id)
+            .order_by(CitaDB.created_at.desc())
+            .first()
+        )
+    if cita:
+        triaje_meta = dict(cita.sintomas_triaje) if isinstance(cita.sintomas_triaje, dict) else {}
+        triaje_meta["gps_ubicacion"] = gps_payload
+        cita.sintomas_triaje = triaje_meta
+
+    session_row.context_json = dict(ctx)
+    session_row.updated_at = ahora
+    db.commit()
+
+    pago_nota = (
+        "\n\nCuando realices tu transferencia, toca *✅ Ya transferí* arriba o envía la foto del comprobante."
+        if step == "AWAITING_INCHAT_PAYMENT"
+        else ""
+    )
+    return [
+        send_whatsapp_cloud_message(
+            raw_from,
+            {
+                "type": "text",
+                "text": {
+                    "body": (
+                        f"📍 *¡Ubicación GPS recibida para {tenant_cfg['nombre_doctora']}!*\n\n"
+                        f"Ya quedó guardada en tu ficha para llegar directo en Waze / Google Maps.{pago_nota}"
+                    )
+                },
+            },
+            tenant_cfg=tenant_cfg,
+            incoming_phone_number_id=incoming_phone_id,
+        )
+    ]
+
 
 
 

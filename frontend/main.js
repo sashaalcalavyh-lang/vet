@@ -2271,6 +2271,19 @@ function renderAppointmentsList(citas, pacientes) {
     const offHoursBadge = isOffHours
       ? '<span class="cita-status-tag" style="background:#fdf2f8;color:#be185d;border:1px solid rgba(233,30,99,0.25);">🌙 Captura 24/7</span>'
       : '';
+    const gpsPin = cita.sintomas_triaje && cita.sintomas_triaje.gps_ubicacion ? cita.sintomas_triaje.gps_ubicacion : null;
+    const gpsButtons = gpsPin && gpsPin.latitude !== undefined
+      ? `
+        <a href="${escapeHtml(gpsPin.waze_url || `https://waze.com/ul?ll=${gpsPin.latitude},${gpsPin.longitude}&navigate=yes`)}" target="_blank" rel="noopener noreferrer"
+          style="text-decoration:none; padding:0.25rem 0.55rem; border-radius:6px; background:rgba(56,189,248,0.16); color:#0284c7; font-weight:700; font-size:0.78rem;">
+          🧭 Abrir en Waze
+        </a>
+        <a href="${escapeHtml(gpsPin.maps_url || `https://www.google.com/maps/search/?api=1&query=${gpsPin.latitude},${gpsPin.longitude}`)}" target="_blank" rel="noopener noreferrer"
+          style="text-decoration:none; padding:0.25rem 0.55rem; border-radius:6px; background:rgba(16,185,129,0.14); color:#059669; font-weight:700; font-size:0.78rem;">
+          🗺️ Maps
+        </a>
+      `
+      : '';
 
     return `
       <div class="appointment-card ${statusClass}">
@@ -2285,9 +2298,12 @@ function renderAppointmentsList(citas, pacientes) {
         <div class="cita-motivo" style="margin: 0.35rem 0;">${escapeHtml(cita.motivo)}</div>
         <div class="cita-time" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;font-size:0.82rem;color:var(--text-dim);">
           <span>📅 ${dateFormatted} ${ventana} • Arancel: $${Number(cita.monto_pago || cita.monto_clp || 25000).toLocaleString('es-CL')} CLP</span>
-          <button type="button" class="btn-cita-reminder-24h" data-remind-cita-id="${cita.id}">
-            🔔 Recordatorio 24h (WhatsApp)
-          </button>
+          <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+            ${gpsButtons}
+            <button type="button" class="btn-cita-reminder-24h" data-remind-cita-id="${cita.id}">
+              🔔 Recordatorio 24h (WhatsApp)
+            </button>
+          </div>
         </div>
       </div>
     `;
@@ -3036,6 +3052,26 @@ const brandInputEmail = document.getElementById('brand-input-email');
 const brandInputPhone = document.getElementById('brand-input-phone');
 const brandInputWelcome = document.getElementById('brand-input-welcome');
 const brandInputLogo = document.getElementById('brand-input-logo');
+
+function fillBrandPinInputs(data) {
+  const cPin = data && data.clinic_location ? data.clinic_location : {};
+  const ePin = data && data.emergency_location ? data.emergency_location : {};
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  setVal('brand-input-clinic-pin-name', cPin.name);
+  setVal('brand-input-clinic-pin-addr', cPin.address);
+  setVal('brand-input-clinic-pin-coords', (cPin.latitude !== undefined && cPin.longitude !== undefined) ? `${cPin.latitude}, ${cPin.longitude}` : '');
+  setVal('brand-input-emerg-pin-name', ePin.name);
+  setVal('brand-input-emerg-pin-addr', ePin.address);
+  setVal('brand-input-emerg-pin-coords', (ePin.latitude !== undefined && ePin.longitude !== undefined) ? `${ePin.latitude}, ${ePin.longitude}` : '');
+}
+
+function readBrandPinPayload(prefix) {
+  const name = (document.getElementById(`brand-input-${prefix}-pin-name`)?.value || '').trim();
+  const address = (document.getElementById(`brand-input-${prefix}-pin-addr`)?.value || '').trim();
+  const coords = (document.getElementById(`brand-input-${prefix}-pin-coords`)?.value || '').trim();
+  if (!coords) return null;
+  return { name: name || null, address: address || null, coords_or_url: coords };
+}
 const btnSaveBranding = document.getElementById('btn-save-branding');
 const btnClearBranding = document.getElementById('btn-clear-branding');
 const btnLoadBranding = document.getElementById('btn-load-branding');
@@ -3184,6 +3220,7 @@ async function loadAdminBrandingList() {
         if (brandInputPhone) brandInputPhone.value = b.whatsapp_contacto || '';
         if (brandInputWelcome) brandInputWelcome.value = b.mensaje_bienvenida || '';
         if (brandInputLogo) brandInputLogo.value = b.logo_url || '';
+        fillBrandPinInputs(b);
         if (b.color_primario) setSelectedBrandColor(b.color_primario);
 
         document.querySelectorAll('.branding-chip').forEach(c => c.classList.remove('active'));
@@ -3225,6 +3262,7 @@ async function handleLoadExistingBranding() {
     if (brandInputPhone) brandInputPhone.value = data.whatsapp_contacto || '';
     if (brandInputWelcome) brandInputWelcome.value = data.mensaje_bienvenida || '';
     if (brandInputLogo) brandInputLogo.value = data.logo_url || '';
+    fillBrandPinInputs(data);
     if (data.color_primario) setSelectedBrandColor(data.color_primario);
 
     updateBrandOutputDisplay(rawSlug, data);
@@ -3267,6 +3305,8 @@ async function handleSaveBranding() {
     color_primario: primaryColor,
     color_secundario: secondaryColor,
     logo_url: rawLogo.startsWith('https://') ? rawLogo : null,
+    clinic_location: readBrandPinPayload('clinic'),
+    emergency_location: readBrandPinPayload('emerg'),
     whatsapp_contacto: (brandInputPhone ? brandInputPhone.value : '').trim() || null,
     mensaje_bienvenida: (brandInputWelcome ? brandInputWelcome.value : '').trim() || 'Atención médica veterinaria con trazabilidad y privacidad garantizada.',
     plan: 'PRO_WHITE_LABEL',
