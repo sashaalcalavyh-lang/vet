@@ -1796,7 +1796,7 @@
             </div>
           </div>
 
-          <!-- Credenciales de Acceso al Portal Clínico -->
+          <!-- Credenciales de Acceso al Portal Clínico y Plan / Pagos -->
           <div class="branding-form-grid" style="margin-top: 0.75rem;">
             <div class="brand-form-group">
               <label for="brand-input-vet-email">🔐 Email Acceso Portal Veterinario</label>
@@ -1807,6 +1807,20 @@
               <label for="brand-input-vet-password">🔑 Contraseña Portal Veterinario (Crear / Cambiar)</label>
               <input type="password" id="brand-input-vet-password" class="clinical-input font-mono" placeholder="Mínimo 6 caracteres (dejar vacío para no cambiar)" autocomplete="new-password" />
               <small class="brand-field-hint">Se cifra en PostgreSQL con PBKDF2-HMAC-SHA256.</small>
+            </div>
+            <div class="brand-form-group">
+              <label for="brand-input-plan">💼 Plan SaaS CoVet</label>
+              <select id="brand-input-plan" class="clinical-input">
+                <option value="LOW_COST">Plan Low-Cost Individual ($14.990 CLP/mes)</option>
+                <option value="PRO_WHITE_LABEL" selected>Plan Pro White-Label ($29.990 CLP/mes)</option>
+                <option value="CLINICA_MULTI">Plan Clínica Física Multi-Box ($49.990 CLP/mes)</option>
+              </select>
+              <small class="brand-field-hint">Define la tarifa sugerida al generar el link de cobro SaaS en MercadoPago.</small>
+            </div>
+            <div class="brand-form-group">
+              <label for="brand-input-mp-token">💳 MercadoPago Access Token Clínica (Opcional)</label>
+              <input type="password" id="brand-input-mp-token" class="clinical-input font-mono" placeholder="APP_USR-... (dejar vacío = Transferencia $0 comisión)" autocomplete="new-password" />
+              <small class="brand-field-hint">Si la clínica tiene cuenta propia, activa cobro automático Checkout Pro para sus citas.</small>
             </div>
           </div>
 
@@ -1868,6 +1882,24 @@
                 <strong>Abrir Clínica Ahora</strong>
                 <small>Visualizar portal en vivo en nueva pestaña</small>
               </div>
+            </button>
+
+            <button type="button" class="btn-brand-action-link" id="btn-gen-saas-mp-link">
+              <span class="action-icon">💳</span>
+              <div class="action-text-col">
+                <strong>Cobrar Suscripción SaaS (MercadoPago)</strong>
+                <small>Genera Checkout Pro oficial con tu cuenta MercadoPago</small>
+              </div>
+            </button>
+          </div>
+
+          <div id="saas-mp-result-box" class="hidden" style="margin-top: 0.75rem; padding: 0.75rem; border-radius: 10px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;">
+            <div style="min-width: 220px; flex: 1;">
+              <strong style="display:block; font-size:0.85rem;">✅ Link Checkout Pro MercadoPago listo:</strong>
+              <small id="saas-mp-link-url" class="font-mono" style="word-break: break-all; font-size: 0.78rem;"></small>
+            </div>
+            <button type="button" class="btn-secondary-action" id="btn-copy-saas-mp" style="padding: 0.35rem 0.75rem;">
+              📋 Copiar Cobro
             </button>
           </div>
         </div>

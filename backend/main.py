@@ -524,6 +524,8 @@ class ClinicaMarcaDB(Base):
     plan = Column(String(30), default="PRO_WHITE_LABEL")
     vet_email = Column(String(120), nullable=True, index=True)
     password_hash = Column(String(256), nullable=True)
+    mp_access_token = Column(Text, nullable=True)
+    mp_public_key = Column(String(140), nullable=True)
     activo = Column(Boolean, default=True)
     dpa_aceptado = Column(Boolean, default=False)
     fecha_dpa = Column(DateTime, nullable=True)
@@ -725,6 +727,8 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS emergency_location_json JSONB;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS firma_base64 TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS registro_profesional VARCHAR(120);"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mp_access_token TEXT;"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mp_public_key VARCHAR(140);"))
 
             # Backfill seguro hacia dra-daniela-alcazar para datos existentes sin clinica_slug
             conn.execute(text("UPDATE tutores SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
@@ -4420,7 +4424,15 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_cita)
 
-    payment_link = os.getenv("PAYMENT_LINK_URL", "https://link.mercadopago.cl/covet-urgencias")
+    payment_link, payment_source = _resolve_clinic_payment_link(
+        db=db,
+        clinica_slug=target_slug,
+        cita_id=db_cita.id,
+        title=f"Consulta {modalidad_clean} CoVet - {clean_pet_name}",
+        monto_clp=monto_clp,
+        tutor_nombre=clean_tutor_name,
+        tutor_email=tutor.email,
+    )
 
     return {
         "cita_id": db_cita.id,
@@ -4428,6 +4440,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         "hold_expires_at": hold_expires_at.isoformat(),
         "monto_clp": monto_clp,
         "payment_link": payment_link,
+        "payment_source": payment_source,
         "paciente_reconocido": paciente_reconocido,
         "historial_clinico_previo": historial_clinico_previo
     }
@@ -5203,6 +5216,191 @@ def probar_envio_correo_transaccional(req: AdminEmailTestRequest):
     }
 
 
+def _create_mercadopago_preference(
+    *,
+    access_token: str,
+    item_id: str,
+    title: str,
+    description: str,
+    amount_clp: int,
+    external_reference: str,
+    notification_url: str,
+    back_url: str,
+    payer_name: Optional[str] = None,
+    payer_email: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Crea una preferencia oficial de Checkout Pro en MercadoPago Chile (`POST /checkout/preferences`)."""
+    token = (access_token or "").strip()
+    if not token:
+        raise ValueError("MERCADOPAGO_ACCESS_TOKEN_MISSING")
+
+    clean_amount = max(100, int(round(amount_clp)))
+    payload: Dict[str, Any] = {
+        "items": [
+            {
+                "id": item_id[:64],
+                "title": (title or "Servicio CoVet")[:250],
+                "description": (description or "Servicio clínico CoVet")[:250],
+                "category_id": "services",
+                "currency_id": "CLP",
+                "quantity": 1,
+                "unit_price": clean_amount,
+            }
+        ],
+        "external_reference": str(external_reference)[:256],
+        "notification_url": notification_url,
+        "back_urls": {
+            "success": back_url,
+            "failure": back_url,
+            "pending": back_url,
+        },
+        "auto_return": "approved",
+        "statement_descriptor": "COVET",
+    }
+    payer: Dict[str, Any] = {}
+    if payer_name and payer_name.strip():
+        payer["name"] = payer_name.strip()[:80]
+    if payer_email and "@" in payer_email:
+        payer["email"] = payer_email.strip().lower()[:120]
+    if payer:
+        payload["payer"] = payer
+    if metadata:
+        payload["metadata"] = metadata
+
+    with httpx.Client(timeout=8.0) as client:
+        resp = client.post(
+            "https://api.mercadopago.com/checkout/preferences",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+    if resp.status_code not in (200, 201):
+        detail = resp.text[:240]
+        logger.warning(f"[MercadoPago Preferences] HTTP {resp.status_code}: {detail}")
+        raise RuntimeError(f"MercadoPago HTTP {resp.status_code}: {detail}")
+
+    data = resp.json() or {}
+    return {
+        "preference_id": data.get("id"),
+        "init_point": data.get("init_point") or data.get("sandbox_init_point"),
+        "sandbox_init_point": data.get("sandbox_init_point"),
+    }
+
+
+def _resolve_clinic_payment_link(
+    db: Session,
+    clinica_slug: Optional[str],
+    cita_id: int,
+    title: str,
+    monto_clp: int,
+    tutor_nombre: Optional[str] = None,
+    tutor_email: Optional[str] = None,
+) -> Tuple[str, str]:
+    """
+    Genera Checkout Pro dinámico cuando la clínica tiene `mp_access_token` propio configurado.
+    Si la clínica opera solo con Transferencia Directa ($0 comisión), devuelve fallback seguro sin fallar.
+    """
+    fallback_url = os.getenv("PAYMENT_LINK_URL", "https://link.mercadopago.cl/covet-urgencias").strip()
+    clean_slug = (clinica_slug or "").strip().lower()
+    if not clean_slug:
+        return fallback_url, "fallback_link"
+
+    try:
+        marca = (
+            db.query(ClinicaMarcaDB)
+            .filter(ClinicaMarcaDB.slug == clean_slug, ClinicaMarcaDB.activo.is_(True))
+            .first()
+        )
+        clinic_token = (marca.mp_access_token or "").strip() if marca else ""
+        if not clinic_token:
+            return fallback_url, "fallback_link"
+
+        notif_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/webhooks/jelou-mercadopago?vet={clean_slug}"
+        back_url = f"{PUBLIC_FRONTEND_URL}/?vet={clean_slug}&view=client"
+        pref = _create_mercadopago_preference(
+            access_token=clinic_token,
+            item_id=f"cita-{cita_id}",
+            title=title,
+            description=f"Reserva clínica #{cita_id} ({clean_slug})",
+            amount_clp=monto_clp,
+            external_reference=str(cita_id),
+            notification_url=notif_url,
+            back_url=back_url,
+            payer_name=tutor_nombre,
+            payer_email=tutor_email,
+            metadata={"clinica_slug": clean_slug, "cita_id": cita_id, "kind": "appointment"},
+        )
+        if pref.get("init_point"):
+            return str(pref["init_point"]), "clinic_mercadopago"
+    except Exception as exc:
+        logger.warning(f"[MercadoPago Clínica] Fallback a link estándar para '{clean_slug}': {exc}")
+
+    return fallback_url, "fallback_link"
+
+
+class AdminSaasPaymentLinkRequest(BaseModel):
+    clinica_slug: Optional[str] = Field(default=None, max_length=60)
+    plan_nombre: str = Field(default="CoVet Pro White-Label (Mensual)", min_length=3, max_length=120)
+    monto_clp: int = Field(default=29990, ge=1000, le=5000000)
+    payer_name: Optional[str] = Field(default=None, max_length=100)
+    payer_email: Optional[str] = Field(default=None, max_length=120)
+
+
+@app.post("/api/v1/covet/admin/mercadopago/saas-link", dependencies=[Depends(require_admin)])
+def crear_link_pago_saas(req: AdminSaasPaymentLinkRequest, db: Session = Depends(get_db)):
+    """SuperAdmin (Sasha): genera un Checkout Pro oficial en MercadoPago para cobrar suscripción/onboarding SaaS."""
+    mp_token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+    if not mp_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Configura MERCADOPAGO_ACCESS_TOKEN en el servidor para generar cobros SaaS en MercadoPago.",
+        )
+
+    clean_slug = (req.clinica_slug or "nuevo-cliente").strip().lower()
+    payer_name = req.payer_name
+    payer_email = req.payer_email
+    if req.clinica_slug:
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+        if marca:
+            payer_name = payer_name or marca.nombre_fantasia
+            payer_email = payer_email or marca.vet_email or marca.email_privacidad
+
+    ext_ref = f"saas:{clean_slug}:{int(time.time())}"
+    notif_url = f"{PUBLIC_API_BASE_URL}/api/v1/covet/webhooks/jelou-mercadopago?kind=saas&vet={clean_slug}"
+    back_url = f"{PUBLIC_FRONTEND_URL}/?vet={clean_slug}&view=vet"
+
+    try:
+        pref = _create_mercadopago_preference(
+            access_token=mp_token,
+            item_id=f"saas-{clean_slug[:40]}",
+            title=req.plan_nombre,
+            description=f"Suscripción CoVet para {clean_slug}",
+            amount_clp=req.monto_clp,
+            external_reference=ext_ref,
+            notification_url=notif_url,
+            back_url=back_url,
+            payer_name=payer_name,
+            payer_email=payer_email,
+            metadata={"clinica_slug": clean_slug, "kind": "saas_subscription", "plan": req.plan_nombre},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Error creando preferencia MercadoPago: {exc}")
+
+    return {
+        "status": "OK",
+        "clinica_slug": clean_slug,
+        "plan_nombre": req.plan_nombre,
+        "monto_clp": req.monto_clp,
+        "external_reference": ext_ref,
+        "preference_id": pref.get("preference_id"),
+        "payment_link": pref.get("init_point"),
+        "sandbox_link": pref.get("sandbox_init_point"),
+    }
+
+
 # =============================================================
 # 13. MARCA BLANCA (WHITE-LABEL) POR VETERINARIO
 # =============================================================
@@ -5264,6 +5462,8 @@ class BrandingUpsert(BaseModel):
     plan: str = Field("PRO_WHITE_LABEL", max_length=30)
     vet_email: Optional[str] = Field(None, max_length=120, description="Correo de acceso al Portal Veterinario de esta clínica")
     vet_password: Optional[str] = Field(None, min_length=6, max_length=120, description="Contraseña inicial/nueva (se almacena con PBKDF2-SHA256)")
+    mp_access_token: Optional[str] = Field(None, max_length=250, description="Access Token MercadoPago propio de la clínica (opcional)")
+    mp_public_key: Optional[str] = Field(None, max_length=140, description="Public Key MercadoPago de la clínica (opcional)")
     activo: bool = True
     dpa_aceptado: bool = Field(False, description="El veterinario firmó el Contrato de Encargo de Tratamiento (DPA)")
 
@@ -5288,6 +5488,7 @@ def _branding_public(m: ClinicaMarcaDB) -> Dict[str, Any]:
         "registro_profesional": m.registro_profesional,
         "whatsapp_contacto": m.whatsapp_contacto,
         "mensaje_bienvenida": m.mensaje_bienvenida,
+        "has_mp_mercadopago": bool(m.mp_access_token),
         "dpa_vigente": bool(m.dpa_aceptado),
     }
 
@@ -5310,6 +5511,7 @@ def listar_branding(db: Session = Depends(get_db)):
     return [
         {**_branding_public(m), "plan": m.plan, "activo": m.activo,
          "vet_email": m.vet_email, "has_password": bool(m.password_hash),
+         "has_mp_token": bool(m.mp_access_token), "mp_public_key": m.mp_public_key,
          "fecha_dpa": m.fecha_dpa.isoformat() if m.fecha_dpa else None, "version_dpa": m.version_dpa}
         for m in marcas
     ]
@@ -5338,6 +5540,8 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
     emergency_pin_raw = datos.pop("emergency_location", None)
     vet_email_raw = datos.pop("vet_email", None)
     vet_password_raw = datos.pop("vet_password", None)
+    mp_token_raw = datos.pop("mp_access_token", None)
+    mp_public_key_raw = datos.pop("mp_public_key", None)
     if datos.get("flow_banner_base64") is not None:
         datos["flow_banner_base64"] = _clean_flow_base64(datos["flow_banner_base64"]) or None
     if datos.get("firma_base64") is not None:
@@ -5351,6 +5555,10 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
         marca.vet_email = vet_email_raw.strip().lower() or None
     if vet_password_raw:
         marca.password_hash = hash_vet_password(vet_password_raw)
+    if mp_token_raw and mp_token_raw.strip():
+        marca.mp_access_token = mp_token_raw.strip()
+    if mp_public_key_raw is not None and mp_public_key_raw.strip():
+        marca.mp_public_key = mp_public_key_raw.strip()
 
     if clinic_pin_raw is not None:
         marca.clinic_location_json = _normalize_location_pin(clinic_pin_raw)
@@ -6545,14 +6753,19 @@ class JelouMercadoPagoWebhookPayload(BaseModel):
     clinica_slug: Optional[str] = Field(default="dra-daniela-alcazar")
 
 
-def _verify_payment_webhook_hmac(request: Request, raw_body: bytes, body_json: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+def _verify_payment_webhook_hmac(
+    request: Request,
+    raw_body: bytes,
+    body_json: Dict[str, Any],
+    clinic_mp_token: str = "",
+) -> Tuple[bool, Optional[str]]:
     """
     Verifica firma criptográfica de MercadoPago (`x-signature`: ts=...,v1=...) o webhook Jelou/CoVet (`x-webhook-signature`).
-    Si MERCADOPAGO_ACCESS_TOKEN está configurado y viene data.id de pago MercadoPago, confirma también vía API oficial.
+    Si MERCADOPAGO_ACCESS_TOKEN (global o propio de la clínica) está configurado y viene data.id, confirma también vía API oficial.
     """
     mp_secret = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "").strip()
     jelou_secret = os.getenv("JELOU_WEBHOOK_SECRET", "").strip()
-    mp_access_token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+    mp_access_token = (clinic_mp_token or "").strip() or os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
 
     x_sig = (request.headers.get("x-signature") or "").strip()
     x_req_id = (request.headers.get("x-request-id") or "").strip()
@@ -6619,7 +6832,7 @@ async def webhook_jelou_brain_mercadopago(
     """
     Webhook Transaccional Zero-Friction para Brain de Jelou y Mercado Pago Chile.
     Requiere firma criptográfica HMAC (`x-signature` MercadoPago o `X-Webhook-Signature` SHA-256)
-    o verificación directa contra API oficial de MercadoPago.
+    o verificación directa contra API oficial de MercadoPago (global o por clínica).
     """
     raw_body = await request.body()
     try:
@@ -6627,16 +6840,41 @@ async def webhook_jelou_brain_mercadopago(
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON inválido.")
 
-    verified, mp_ext_ref = _verify_payment_webhook_hmac(request, raw_body, raw_json)
+    vet_slug = (request.query_params.get("vet") or raw_json.get("clinica_slug") or "").strip().lower()
+    clinic_mp_token = ""
+    if vet_slug:
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == vet_slug).first()
+        if marca and marca.mp_access_token:
+            clinic_mp_token = marca.mp_access_token.strip()
+
+    verified, mp_ext_ref = _verify_payment_webhook_hmac(
+        request, raw_body, raw_json, clinic_mp_token=clinic_mp_token
+    )
     if not verified:
         logger.warning("[Payment Webhook] Rechazado por firma HMAC inválida o ausente.")
         raise HTTPException(status_code=401, detail="Firma criptográfica de webhook inválida o ausente.")
 
     payload = JelouMercadoPagoWebhookPayload(**raw_json)
+    if vet_slug and (not raw_json.get("clinica_slug")):
+        payload.clinica_slug = vet_slug
     if mp_ext_ref and not payload.external_reference:
         payload.external_reference = mp_ext_ref
 
     ahora = datetime.datetime.utcnow()
+
+    # Caso 0: Pago SaaS de suscripción CoVet confirmado vía MercadoPago
+    if payload.external_reference and str(payload.external_reference).startswith("saas:"):
+        record_clinical_audit(
+            db,
+            clinica_slug=vet_slug or "superadmin",
+            actor="MERCADOPAGO_SAAS_WEBHOOK",
+            accion="SAAS_PAYMENT_APPROVED",
+            entidad="ClinicaMarca",
+            entidad_id=str(payload.external_reference),
+            detalle=f"Cobro SaaS aprobado para {vet_slug or payload.external_reference}",
+        )
+        db.commit()
+        return {"status": "SAAS_PAYMENT_CONFIRMED", "external_reference": payload.external_reference, "clinica_slug": vet_slug}
 
     # Caso 1: Confirmación de Cita Agendada (Domicilio $25.000 / Telemedicina $15.000)
     target_cita_id = payload.cita_id
@@ -10129,6 +10367,25 @@ async def handle_meta_whatsapp_webhook(
                 db.commit()
 
                 bank_block = format_bank_transfer_block(tenant_cfg)
+                wa_mp_link, wa_mp_source = _resolve_clinic_payment_link(
+                    db=db,
+                    clinica_slug=clinica_slug,
+                    cita_id=nueva_cita.id,
+                    title=f"Consulta {modalidad} - {paciente.nombre}",
+                    monto_clp=monto_clp,
+                    tutor_nombre=profile_name,
+                    tutor_email=tutor.email,
+                )
+                mp_line = (
+                    f"\n💳 *Pago online (Tarjeta/MercadoPago):* {wa_mp_link}\n"
+                    if wa_mp_source == "clinic_mercadopago" and wa_mp_link
+                    else ""
+                )
+                footer_txt = (
+                    "Transferencia $0 Comisión • o MercadoPago"
+                    if mp_line
+                    else "Transferencia Directa • Cero Comisiones • Sin Links"
+                )
                 outbound_dispatches.append(
                     send_whatsapp_cloud_message(
                         raw_from,
@@ -10145,13 +10402,13 @@ async def handle_meta_whatsapp_webhook(
                                         f"Tu bloque ha sido reservado con *{tenant_cfg['nombre_doctora']}*:\n\n"
                                         f"• *Cita ID:* `#{nueva_cita.id}`\n"
                                         f"• *Modalidad:* {modalidad} ({slot_label})\n"
-                                        f"• *Monto a transferir:* {format_clp(monto_clp)} CLP\n\n"
-                                        f"{bank_block}\n\n"
-                                        "Realiza la transferencia, envía el comprobante aquí mismo en el chat y toca *✅ Ya transferí*:"
+                                        f"• *Monto:* {format_clp(monto_clp)} CLP\n\n"
+                                        f"{bank_block}{mp_line}\n\n"
+                                        "Si pagas por transferencia, envía el comprobante aquí y toca *✅ Ya transferí*:"
                                     )[:1020]
                                 },
                                 "footer": {
-                                    "text": "Transferencia Directa • Cero Comisiones • Sin Links"
+                                    "text": footer_txt
                                 },
                                 "action": {
                                     "buttons": [

@@ -3328,6 +3328,8 @@ const brandInputWelcome = document.getElementById('brand-input-welcome');
 const brandInputLogo = document.getElementById('brand-input-logo');
 const brandInputVetEmail = document.getElementById('brand-input-vet-email');
 const brandInputVetPassword = document.getElementById('brand-input-vet-password');
+const brandInputPlan = document.getElementById('brand-input-plan');
+const brandInputMpToken = document.getElementById('brand-input-mp-token');
 
 function fillBrandPinInputs(data) {
   const cPin = data && data.clinic_location ? data.clinic_location : {};
@@ -3363,10 +3365,21 @@ const btnCopyBrandClient = document.getElementById('btn-copy-brand-client');
 const btnCopyBrandVet = document.getElementById('btn-copy-brand-vet');
 const btnShareBrandWa = document.getElementById('btn-share-brand-wa');
 const btnOpenBrandPreview = document.getElementById('btn-open-brand-preview');
+const btnGenSaasMpLink = document.getElementById('btn-gen-saas-mp-link');
+const saasMpResultBox = document.getElementById('saas-mp-result-box');
+const saasMpLinkUrl = document.getElementById('saas-mp-link-url');
+const btnCopySaasMp = document.getElementById('btn-copy-saas-mp');
 const brandingChipsList = document.getElementById('branding-chips-list');
 
 let currentActiveBrandSlug = null;
 let currentActiveBrandData = null;
+let currentSaasMpLink = null;
+
+const SAAS_PLAN_PRICES = {
+  LOW_COST: { nombre: 'CoVet Plan Low-Cost Individual (Mensual)', monto: 14990 },
+  PRO_WHITE_LABEL: { nombre: 'CoVet Plan Pro White-Label (Mensual)', monto: 29990 },
+  CLINICA_MULTI: { nombre: 'CoVet Plan Clínica Física Multi-Box (Mensual)', monto: 49990 }
+};
 
 // Auto-formateo del slug en minúsculas y guiones
 if (brandInputSlug) {
@@ -3497,6 +3510,10 @@ async function loadAdminBrandingList() {
         if (brandInputLogo) brandInputLogo.value = b.logo_url || '';
         if (brandInputVetEmail) brandInputVetEmail.value = b.vet_email || '';
         if (brandInputVetPassword) brandInputVetPassword.value = '';
+        if (brandInputPlan) brandInputPlan.value = b.plan || 'PRO_WHITE_LABEL';
+        if (brandInputMpToken) brandInputMpToken.value = '';
+        currentSaasMpLink = null;
+        if (saasMpResultBox) saasMpResultBox.classList.add('hidden');
         fillBrandPinInputs(b);
         if (b.color_primario) setSelectedBrandColor(b.color_primario);
 
@@ -3576,6 +3593,8 @@ async function handleSaveBranding() {
 
   const vetEmailVal = (brandInputVetEmail ? brandInputVetEmail.value : '').trim();
   const vetPasswordVal = (brandInputVetPassword ? brandInputVetPassword.value : '').trim();
+  const selectedPlan = (brandInputPlan ? brandInputPlan.value : 'PRO_WHITE_LABEL') || 'PRO_WHITE_LABEL';
+  const mpTokenVal = (brandInputMpToken ? brandInputMpToken.value : '').trim();
   if (vetPasswordVal && vetPasswordVal.length < 6) {
     showToast('La contraseña de la clínica debe tener al menos 6 caracteres.', 'error');
     return;
@@ -3593,9 +3612,10 @@ async function handleSaveBranding() {
     emergency_location: readBrandPinPayload('emerg'),
     whatsapp_contacto: (brandInputPhone ? brandInputPhone.value : '').trim() || null,
     mensaje_bienvenida: (brandInputWelcome ? brandInputWelcome.value : '').trim() || 'Atención médica veterinaria con trazabilidad y privacidad garantizada.',
-    plan: 'PRO_WHITE_LABEL',
+    plan: selectedPlan,
     vet_email: vetEmailVal || null,
     vet_password: vetPasswordVal || null,
+    mp_access_token: mpTokenVal || null,
     activo: true,
     dpa_aceptado: true
   };
@@ -3662,11 +3682,18 @@ if (btnClearBranding) {
     if (brandInputEmail) brandInputEmail.value = '';
     if (brandInputPhone) brandInputPhone.value = '';
     if (brandInputWelcome) brandInputWelcome.value = '';
+    if (brandInputLogo) brandInputLogo.value = '';
+    if (brandInputVetEmail) brandInputVetEmail.value = '';
+    if (brandInputVetPassword) brandInputVetPassword.value = '';
+    if (brandInputPlan) brandInputPlan.value = 'PRO_WHITE_LABEL';
+    if (brandInputMpToken) brandInputMpToken.value = '';
     setSelectedBrandColor('#0D9488');
     if (brandingOutputPanel) brandingOutputPanel.classList.add('hidden');
+    if (saasMpResultBox) saasMpResultBox.classList.add('hidden');
     document.querySelectorAll('.branding-chip').forEach(c => c.classList.remove('active'));
     currentActiveBrandSlug = null;
     currentActiveBrandData = null;
+    currentSaasMpLink = null;
     showToast('Formulario de marca blanca reiniciado.', 'info');
   });
 }
@@ -3698,13 +3725,20 @@ if (btnShareBrandWa) {
       : currentActiveBrandSlug;
     const links = getBrandLinks(currentActiveBrandSlug);
 
-    const message = 
+    const vetEmailInfo = (currentActiveBrandData && currentActiveBrandData.vet_email)
+      ? `\n📧 Usuario Panel Vet: ${currentActiveBrandData.vet_email}`
+      : '';
+    const mpPayInfo = currentSaasMpLink
+      ? `\n\n💳 Activación Suscripción MercadoPago:\n${currentSaasMpLink}`
+      : '';
+
+    const message =
       `Hola ${name} 👋, acá tienes tu portal clínico CoVet 100% personalizado para tu consulta con cumplimiento estricto Ley 21.719 de Protección de Datos Personales:\n\n` +
       `🐾 Portal de Atención para tus Tutores:\n${links.client}\n\n` +
-      `🩺 Tu Panel Veterinario con IA SOAP:\n${links.vet}\n\n` +
+      `🩺 Tu Panel Veterinario con IA SOAP:\n${links.vet}${vetEmailInfo}\n\n` +
       `✅ Consentimiento informado trazable\n` +
       `✅ Ficha SOAP con reconocimiento de voz\n` +
-      `✅ Respaldo cifrado militar AES-256`;
+      `✅ Respaldo cifrado militar AES-256${mpPayInfo}`;
 
     let waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     if (currentActiveBrandData && currentActiveBrandData.whatsapp_contacto) {
@@ -3723,6 +3757,51 @@ if (btnOpenBrandPreview) {
     if (!currentActiveBrandSlug) return;
     const links = getBrandLinks(currentActiveBrandSlug);
     window.open(links.preview, '_blank');
+  });
+}
+
+if (btnGenSaasMpLink) {
+  btnGenSaasMpLink.addEventListener('click', async () => {
+    if (!currentActiveBrandSlug) {
+      showToast('Primero guarda o selecciona una clínica.', 'warning');
+      return;
+    }
+    const planKey = (brandInputPlan ? brandInputPlan.value : (currentActiveBrandData && currentActiveBrandData.plan)) || 'PRO_WHITE_LABEL';
+    const planMeta = SAAS_PLAN_PRICES[planKey] || SAAS_PLAN_PRICES.PRO_WHITE_LABEL;
+    btnGenSaasMpLink.disabled = true;
+    try {
+      const res = await adminFetch(`${API_BASE}/api/v1/covet/admin/mercadopago/saas-link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clinica_slug: currentActiveBrandSlug,
+          plan_nombre: planMeta.nombre,
+          monto_clp: planMeta.monto
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+      currentSaasMpLink = data.payment_link;
+      if (saasMpLinkUrl) saasMpLinkUrl.textContent = data.payment_link || '';
+      if (saasMpResultBox) saasMpResultBox.classList.remove('hidden');
+      logToAdminConsole(`💳 Link MercadoPago SaaS (${planMeta.nombre} $${planMeta.monto.toLocaleString('es-CL')} CLP) generado para ${currentActiveBrandSlug}:\n${data.payment_link}`);
+      showToast('Link MercadoPago SaaS generado con éxito.', 'success');
+    } catch (err) {
+      logToAdminConsole(`⚠️ MercadoPago SaaS: ${err.message}`);
+      showToast(`No se pudo generar cobro MP: ${err.message}`, 'error');
+    } finally {
+      btnGenSaasMpLink.disabled = false;
+    }
+  });
+}
+
+if (btnCopySaasMp) {
+  btnCopySaasMp.addEventListener('click', () => {
+    if (currentSaasMpLink) {
+      copyTextToClipboard(currentSaasMpLink);
+    }
   });
 }
 
