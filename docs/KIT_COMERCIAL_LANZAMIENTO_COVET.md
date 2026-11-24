@@ -69,3 +69,13 @@ Plan clínica desde $29.990–$49.990/mes (o entrada Low-Cost sin bot desde $14.
      2. Dibujar su firma y anotar su Registro Colmevet/SAG en **Láminas, Firma & Guías**.
      3. Imprimir su **QR de consulta** y aprobar sus primeras láminas educativas.
 5. *(Solo Plan Pro)* Conectar su número de WhatsApp Cloud API vía `/api/v1/covet/whatsapp/tenants/configure` y verificar enviando `"Hola"`.
+
+---
+
+## 🔔 Alerta Programada al Cerrar tu Primer Cliente Pagado
+
+Apenas cierres al primer cliente, avísame para ejecutar este bloque en el mismo día:
+1. **Dominio propio:** Registrar dominio `.cl` en NIC Chile (`$9.990 CLP/año`, exento IVA).
+2. **Protección Cloudflare Free (`$0/mes`):** Delegar DNS a Cloudflare y activar proxy para ocultar la IP `142.132.233.38`, habilitar WAF anti-bots y protección DDoS frente a Caddy.
+3. **Correo con marca propia en Brevo:** Configurar registros DNS `SPF` + `DKIM` para enviar recetas/recordatorios desde tu propio dominio (`no-reply@...`).
+4. **MercadoPago SaaS en vivo (si deseas cobro automático):** Cargar `MERCADOPAGO_ACCESS_TOKEN` en `/opt/vet/.env` y reiniciar `vet-backend`.

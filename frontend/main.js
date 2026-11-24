@@ -1,7 +1,11 @@
 // CoVet Frontend — Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp
 // Monorepo Hetzner VPS + Vercel Edge
 
-const API_BASE = import.meta.env.VITE_API_URL || 'https://vet-api.142.132.233.38.sslip.io';
+const API_BASE = (import.meta.env.VITE_API_URL !== undefined)
+  ? import.meta.env.VITE_API_URL
+  : ((window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? ''
+    : 'https://vet-api.142.132.233.38.sslip.io');
 
 // Helpers de Autenticación Backend (Bearer JWT/HMAC Vet & X-Admin-Key SuperAdmin)
 function getVetToken() {
