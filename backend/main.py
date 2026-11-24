@@ -6957,6 +6957,156 @@ async def webhook_jelou_brain_mercadopago(
     }
 
 
+def _dispatch_single_cita_24h_reminder(
+    db: Session,
+    cita: CitaDB,
+    now_utc: Optional[datetime.datetime] = None,
+    *,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Despacha recordatorio 24h multi-tenant para una cita confirmada por WhatsApp y/o Email Brevo."""
+    now = now_utc or datetime.datetime.utcnow()
+    clinica_slug = (cita.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first()
+    tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first() if paciente else None
+
+    if tutor and tutor.activo_whatsapp is False and not _extract_valid_email(tutor.email):
+        return {"dispatched": False, "reason": "NO_CONSENT_OR_CONTACT"}
+
+    meta = dict(cita.sintomas_triaje) if isinstance(cita.sintomas_triaje, dict) else {}
+    if not force and meta.get("recordatorio_24h_enviado"):
+        return {"dispatched": False, "reason": "ALREADY_SENT"}
+
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clinica_slug).first()
+    tenant_cfg = WHATSAPP_VET_TENANTS.get(clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
+    doc_name = (marca.nombre_fantasia if marca and marca.nombre_fantasia else None) or tenant_cfg["nombre_doctora"]
+    reply_to = marca.email_privacidad if marca else None
+
+    tutor_nombre = (tutor.nombre if tutor else None) or meta.get("tutor_nombre") or "Tutor(a)"
+    tutor_tel = (tutor.telefono if tutor else None) or meta.get("tutor_telefono") or "+56994128890"
+    paciente_nombre = (paciente.nombre if paciente else None) or meta.get("paciente_nombre") or f"Paciente #{cita.paciente_id}"
+    especie = (paciente.especie if paciente else None) or meta.get("especie") or "Mascota"
+    modalidad = cita.modalidad or "DOMICILIO"
+    ventana = cita.ventana_horaria or _utc_to_chile_str(cita.fecha_hora) or "Horario programado"
+
+    wa_digits = "".join(ch for ch in tutor_tel if ch.isdigit())
+    if len(wa_digits) == 9 and wa_digits.startswith("9"):
+        wa_digits = "56" + wa_digits
+
+    wa_msg = (
+        f"🔔 *Recordatorio de Cita 24h — {doc_name}*\n\n"
+        f"Hola *{tutor_nombre}*, te recordamos la consulta programada para *{paciente_nombre}* ({especie}):\n"
+        f"• *Modalidad:* {modalidad}\n"
+        f"• *Horario / Bloque:* {ventana}\n\n"
+        f"✅ Responde *CONFIRMO* a este mensaje para asegurar tu hora o avísanos si necesitas reprogramar.\n"
+        f"🔒 _Servicio de confirmación automatizada CoVet._"
+    )
+    import urllib.parse
+    wa_url = f"https://wa.me/{wa_digits}?text={urllib.parse.quote(wa_msg)}"
+
+    wa_auto_sent = False
+    if (not tutor or tutor.activo_whatsapp is not False) and tutor_tel:
+        within_24h, _ = _is_within_24h_whatsapp_window(db, tutor_tel, now)
+        if within_24h:
+            wa_res = send_whatsapp_cloud_message(
+                tutor_tel,
+                {"type": "text", "text": {"body": wa_msg}},
+                tenant_cfg=tenant_cfg,
+            )
+            wa_auto_sent = bool(wa_res.get("dispatched_to_meta") or wa_res.get("mode") == "SANDBOX_READY")
+
+    email_status = "NO_EMAIL"
+    clean_email = _extract_valid_email(tutor.email if tutor else None)
+    if clean_email:
+        html_body = (
+            f"<div style=\"font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#1e293b;\">"
+            f"<h2 style=\"color:#e91e63;\">🔔 Recordatorio de Cita 24h — {html.escape(doc_name)}</h2>"
+            f"<p>Hola <strong>{html.escape(tutor_nombre)}</strong>,</p>"
+            f"<p>Te recordamos la consulta veterinaria programada para <strong>{html.escape(paciente_nombre)}</strong> ({html.escape(especie)}):</p>"
+            f"<div style=\"padding:12px 16px;border-left:4px solid #0d9488;background:#f0fdfa;margin:12px 0;\">"
+            f"<strong>Modalidad:</strong> {html.escape(modalidad)}<br>"
+            f"<strong>Horario / Bloque:</strong> {html.escape(ventana)}<br>"
+            f"<strong>Clínica / Profesional:</strong> {html.escape(doc_name)}"
+            f"</div>"
+            f"<p style=\"font-size:13px;color:#475569;\">Si necesitas reprogramar o enviar antecedentes previos, responde a este correo o escríbenos por WhatsApp.</p>"
+            f"</div>"
+        )
+        email_res = send_covet_email(
+            clean_email,
+            f"🔔 Recordatorio de Cita para {paciente_nombre} — {doc_name}",
+            html_body,
+            reply_to=reply_to,
+        )
+        email_status = str(email_res.get("mode") or "EMAIL_SANDBOX_LOG")
+
+    meta["recordatorio_24h_enviado"] = True
+    meta["asistencia_confirmada"] = True
+    meta["fecha_recordatorio"] = now.isoformat()
+    meta["recordatorio_24h_wa_auto"] = wa_auto_sent
+    meta["recordatorio_24h_email_status"] = email_status
+    cita.sintomas_triaje = meta
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clinica_slug,
+        actor="REMINDER_ENGINE_24H",
+        accion="CITA_REMINDER_24H",
+        entidad="citas",
+        entidad_id=str(cita.id),
+        detalle=f"{paciente_nombre} | WA_auto={wa_auto_sent} | Email={email_status}",
+    )
+    db.commit()
+    db.refresh(cita)
+    return {
+        "dispatched": True,
+        "cita_id": cita.id,
+        "clinica_slug": clinica_slug,
+        "doc_name": doc_name,
+        "tutor_nombre": tutor_nombre,
+        "tutor_telefono": normalizar_telefono_cl(tutor_tel),
+        "paciente_nombre": paciente_nombre,
+        "especie": especie,
+        "modalidad": modalidad,
+        "ventana": ventana,
+        "wa_msg": wa_msg,
+        "wa_url": wa_url,
+        "wa_auto_sent": wa_auto_sent,
+        "email_status": email_status,
+    }
+
+
+def _process_due_citas_24h_reminders(
+    db: Session,
+    now_utc: Optional[datetime.datetime] = None,
+) -> int:
+    """Busca citas confirmadas dentro de las próximas 24 horas y despacha su recordatorio automático."""
+    current_now = now_utc or datetime.datetime.utcnow()
+    horizon = current_now + datetime.timedelta(hours=24)
+    citas = (
+        db.query(CitaDB)
+        .filter(
+            CitaDB.estado_reserva == "CONFIRMED",
+            CitaDB.fecha_hora >= current_now,
+            CitaDB.fecha_hora <= horizon,
+        )
+        .order_by(CitaDB.fecha_hora.asc())
+        .limit(20)
+        .all()
+    )
+    processed = 0
+    for cita in citas:
+        meta = cita.sintomas_triaje if isinstance(cita.sintomas_triaje, dict) else {}
+        if meta.get("recordatorio_24h_enviado"):
+            continue
+        try:
+            res = _dispatch_single_cita_24h_reminder(db, cita, now_utc=current_now, force=False)
+            if res.get("dispatched"):
+                processed += 1
+        except Exception as exc:
+            logger.error(f"[CitaReminders24h] Error procesando cita #{cita.id}: {exc}")
+            db.rollback()
+    return processed
+
+
 @app.post("/api/v1/covet/citas/{cita_id}/send-reminder")
 def enviar_recordatorio_24h_anti_inasistencia(
     cita_id: int,
@@ -6966,64 +7116,41 @@ def enviar_recordatorio_24h_anti_inasistencia(
 ):
     """
     Dispara el Recordatorio de Confirmación 24h Anti-Inasistencias (-33% No-Shows, estándar Iterait)
-    validando aislamiento multi-tenant por clinica_slug.
+    validando aislamiento multi-tenant por clinica_slug y enviando por WhatsApp y/o Email Brevo.
     """
     clinica_slug = session["slug"]
     cita = db.query(CitaDB).filter(CitaDB.id == cita_id, CitaDB.clinica_slug == clinica_slug).first()
     if not cita:
         raise HTTPException(status_code=404, detail=f"Cita #{cita_id} no encontrada.")
 
-    paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first()
-    tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first() if paciente else None
-
-    meta = dict(cita.sintomas_triaje) if isinstance(cita.sintomas_triaje, dict) else {}
-    meta["recordatorio_24h_enviado"] = True
-    meta["asistencia_confirmada"] = True
-    meta["fecha_recordatorio"] = datetime.datetime.utcnow().isoformat()
-    cita.sintomas_triaje = meta
-    db.commit()
-    db.refresh(cita)
-
-    tutor_nombre = (tutor.nombre if tutor else None) or meta.get("tutor_nombre") or "Tutor(a)"
-    tutor_tel = (tutor.telefono if tutor else None) or meta.get("tutor_telefono") or "+56994128890"
-    paciente_nombre = (paciente.nombre if paciente else None) or meta.get("paciente_nombre") or f"Paciente #{cita.paciente_id}"
-    especie = (paciente.especie if paciente else None) or meta.get("especie") or "Mascota"
-    modalidad = cita.modalidad or "DOMICILIO"
-    ventana = cita.ventana_horaria or (cita.fecha_hora.strftime("%d/%m/%Y %H:%M hrs") if cita.fecha_hora else "Horario programado")
-
-    wa_digits = "".join(ch for ch in tutor_tel if ch.isdigit())
-    if len(wa_digits) == 9 and wa_digits.startswith("9"):
-        wa_digits = "56" + wa_digits
-
-    wa_msg = (
-        f"🔔 *Recordatorio de Cita 24h — Dra. Daniela Alcázar*\n\n"
-        f"Hola *{tutor_nombre}*, te recordamos la consulta programada para *{paciente_nombre}* ({especie}):\n"
-        f"• *Modalidad:* {modalidad}\n"
-        f"• *Horario / Bloque:* {ventana}\n\n"
-        f"✅ Responde *CONFIRMO* a este mensaje para asegurar tu hora o avísanos si necesitas reprogramar.\n"
-        f"🔒 _Servicio de confirmación automatizada 24/7._"
-    )
-    import urllib.parse
-    wa_url = f"https://wa.me/{wa_digits}?text={urllib.parse.quote(wa_msg)}"
+    dispatch_res = _dispatch_single_cita_24h_reminder(db, cita, force=True)
 
     background_tasks.add_task(
         trigger_n8n_triage_alert,
         {
             "event_type": "APPOINTMENT_REMINDER_24H",
             "cita_id": cita.id,
-            "tutor_nombre": tutor_nombre,
-            "tutor_telefono": normalizar_telefono_cl(tutor_tel),
-            "paciente_nombre": paciente_nombre,
-            "especie": especie,
-            "modalidad": modalidad,
-            "ventana_horaria": ventana,
-            "whatsapp_message": wa_msg
+            "clinica_slug": clinica_slug,
+            "tutor_nombre": dispatch_res["tutor_nombre"],
+            "tutor_telefono": dispatch_res["tutor_telefono"],
+            "paciente_nombre": dispatch_res["paciente_nombre"],
+            "especie": dispatch_res["especie"],
+            "modalidad": dispatch_res["modalidad"],
+            "ventana_horaria": dispatch_res["ventana"],
+            "whatsapp_message": dispatch_res["wa_msg"],
         }
     )
 
     seq = broadcast_clinical_event(
         "APPOINTMENT_REMINDER_SENT",
-        {"cita_id": cita.id, "paciente_nombre": paciente_nombre, "tutor_nombre": tutor_nombre}
+        {
+            "cita_id": cita.id,
+            "clinica_slug": clinica_slug,
+            "paciente_nombre": dispatch_res["paciente_nombre"],
+            "tutor_nombre": dispatch_res["tutor_nombre"],
+            "wa_auto_sent": dispatch_res["wa_auto_sent"],
+            "email_status": dispatch_res["email_status"],
+        }
     )
 
     return {
@@ -7031,7 +7158,9 @@ def enviar_recordatorio_24h_anti_inasistencia(
         "seq": seq,
         "cita_id": cita.id,
         "recordatorio_24h_enviado": True,
-        "wa_reminder_url": wa_url
+        "wa_auto_sent": dispatch_res["wa_auto_sent"],
+        "email_status": dispatch_res["email_status"],
+        "wa_reminder_url": dispatch_res["wa_url"],
     }
 
 
@@ -11063,9 +11192,23 @@ def _dispatch_single_clinical_reminder(
             db.commit()
             return "BLOQUEADO_LEY21719"
 
+    tutor_ref = (
+        db.query(TutorDB).filter(TutorDB.id == rem.tutor_id).first()
+        if rem.tutor_id
+        else db.query(TutorDB).filter(
+            TutorDB.clinica_slug == rem.clinica_slug,
+            TutorDB.telefono == rem.tutor_telefono,
+        ).first()
+    )
+    should_send_email = bool(
+        tutor_ref
+        and _extract_valid_email(tutor_ref.email)
+        and not rem.email_enviado_at
+        and ((not rem.frecuencia_horas) or int(rem.dosis_enviadas or 0) == 0)
+    )
+
     within_24h, _ = _is_within_24h_whatsapp_window(db, rem.tutor_telefono, now_utc)
     if not within_24h:
-        tutor_ref = db.query(TutorDB).filter(TutorDB.id == rem.tutor_id).first() if rem.tutor_id else db.query(TutorDB).filter(TutorDB.telefono == rem.tutor_telefono).first()
         if tutor_ref and _extract_valid_email(tutor_ref.email) and not rem.email_enviado_at:
             email_res = _send_clinical_reminder_email(db, rem, tutor_ref)
             rem.canal_email_status = str(email_res.get("mode") or "EMAIL_SANDBOX_LOG")[:40]
@@ -11076,6 +11219,12 @@ def _dispatch_single_clinical_reminder(
         rem.updated_at = now_utc
         db.commit()
         return "ESPERANDO_MANUAL"
+
+    if should_send_email:
+        email_res = _send_clinical_reminder_email(db, rem, tutor_ref)
+        rem.canal_email_status = str(email_res.get("mode") or "EMAIL_SANDBOX_LOG")[:40]
+        if email_res.get("sent"):
+            rem.email_enviado_at = now_utc
 
     tenant_cfg = WHATSAPP_VET_TENANTS.get(rem.clinica_slug, WHATSAPP_VET_TENANTS["dra-daniela-alcazar"])
     msg_payload = build_wa_reminder_list_message(rem, tenant_cfg)
@@ -11129,10 +11278,25 @@ def _clinical_reminder_loop(stop_event: threading.Event) -> None:
         db = SessionLocal()
         try:
             _process_due_clinical_reminders(db)
+            _process_due_citas_24h_reminders(db)
         except Exception as exc:
             logger.warning(f"[ClinicalReminders] Error en ciclo background: {exc}")
         finally:
             db.close()
+
+
+@app.post("/api/v1/covet/admin/reminders/run-due", dependencies=[Depends(require_admin)])
+def ejecutar_recordatorios_pendientes_admin(db: Session = Depends(get_db)):
+    """SuperAdmin/Cron: ejecuta manualmente los recordatorios médicos y citas 24h vencidos."""
+    now_utc = datetime.datetime.utcnow()
+    clinical_processed = _process_due_clinical_reminders(db, now_utc=now_utc)
+    citas_24h_processed = _process_due_citas_24h_reminders(db, now_utc=now_utc)
+    return {
+        "status": "OK",
+        "clinical_processed": clinical_processed,
+        "citas_24h_processed": citas_24h_processed,
+        "executed_at": now_utc.isoformat(),
+    }
 
 
 def _advance_reminder_on_manual_action(rem: ClinicalReminderDB, now_utc: datetime.datetime) -> None:

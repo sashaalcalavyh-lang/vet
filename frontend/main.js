@@ -2516,8 +2516,10 @@ function renderAppointmentsList(citas, pacientes) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         btn.textContent = '✅ Recordatorio 24h Enviado';
-        showToast('Recordatorio 24h Anti-Inasistencias registrado y despachado.', 'success');
-        if (data.wa_reminder_url) {
+        const emailDone = data.email_status === 'EMAIL_SENT' ? ' + Email' : '';
+        const waDone = data.wa_auto_sent ? 'WhatsApp API' : 'Bandeja manual';
+        showToast(`Recordatorio 24h enviado (${waDone}${emailDone}).`, 'success');
+        if (!data.wa_auto_sent && data.wa_reminder_url) {
           window.open(data.wa_reminder_url, '_blank');
         }
       } catch (err) {
