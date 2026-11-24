@@ -3455,6 +3455,16 @@ def registrar_admision_colaborativa(
         }
     )
     db.add(cita)
+    db.flush()
+    record_clinical_audit(
+        db=db,
+        clinica_slug=clinica_slug,
+        actor=prof_resp or session.get("email") or "Tecnico",
+        accion="ADMISION_COLABORATIVA",
+        entidad="citas",
+        entidad_id=str(cita.id),
+        detalle=f"Paciente: {paciente.nombre} | Médico asignado: {prof_resp or 'N/A'} | Cuenta sesión: {session.get('email')}",
+    )
     db.commit()
     db.refresh(cita)
 

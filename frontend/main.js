@@ -2283,7 +2283,7 @@ if (btnSubmitTechIntake) {
           motivo: motivo,
           nivel_urgencia: 'MEDIUM',
           modalidad: 'CLINICA_PRESENCIAL',
-          profesional_responsable: getVetProfesional() || ''
+          profesional_responsable: (document.getElementById('tech-profesional-responsable')?.value.trim() || getVetProfesional() || '')
         })
       });
       if (!res.ok) {
