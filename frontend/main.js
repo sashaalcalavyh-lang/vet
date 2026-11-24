@@ -604,8 +604,11 @@ const triageRecommendationText = document.getElementById('triage-recommendation-
 
 const triageExecutionForm = document.getElementById('triage-execution-form');
 const clientTutorPhone = document.getElementById('client-tutor-phone');
+const clientTutorEmail = document.getElementById('client-tutor-email');
 const clientTutorName = document.getElementById('client-tutor-name');
 const clientPetName = document.getElementById('client-pet-name');
+const clientPetSpecies = document.getElementById('client-pet-species');
+const clientPricingSection = document.getElementById('daniela-pricing-section');
 const dynamicQuestionsList = document.getElementById('dynamic-questions-list');
 const hybridScheduleContainer = document.getElementById('hybrid-schedule-container');
 const btnBlockSlot = document.getElementById('btn-block-slot');
@@ -721,8 +724,9 @@ async function submitClientIntent(symptomsText) {
     return;
   }
 
-  // 1. Transición Visual: Mostrar Animación Bio Indigo
+  // 1. Transición Visual: Ocultar pantalla inicial (Split) y mostrar Skeleton
   clientIntentHero.classList.add('hidden');
+  if (clientPricingSection) clientPricingSection.classList.add('hidden');
   clientEvaluatingCard.classList.remove('hidden');
   clientTriageStage.classList.add('hidden');
   clientHoldStage.classList.add('hidden');
@@ -756,12 +760,18 @@ async function submitClientIntent(symptomsText) {
     showToast(`Error al evaluar síntomas: ${err.message}`, 'error');
     clientEvaluatingCard.classList.add('hidden');
     clientIntentHero.classList.remove('hidden');
+    if (clientPricingSection) clientPricingSection.classList.remove('hidden');
   }
 }
 
 // Renderizado de la Pantalla Dinámica de Triaje
 function renderTriageStage(data) {
   const urgency = data.urgency_level || 'LOW';
+  const detectedSpecies = data.especie_detectada || data.species_detected || 'Canino';
+  if (clientPetSpecies) {
+    const matchOpt = Array.from(clientPetSpecies.options).find(o => o.value.toLowerCase() === detectedSpecies.toLowerCase());
+    clientPetSpecies.value = matchOpt ? matchOpt.value : 'Canino';
+  }
   
   // a) Cabecera de Triaje Semántica
   triageHeaderBanner.className = 'glass-panel triage-header-banner';
@@ -981,11 +991,13 @@ triageExecutionForm.addEventListener('submit', async (e) => {
   e.preventDefault();
 
   const phone = clientTutorPhone.value.trim();
+  const tutorEmail = clientTutorEmail ? clientTutorEmail.value.trim() : '';
   const tutorName = clientTutorName.value.trim();
   const petName = clientPetName.value.trim();
+  const petSpecies = clientPetSpecies ? clientPetSpecies.value : ((activeTriageData && activeTriageData.species_detected) || 'Canino');
 
   if (!phone || !tutorName || !petName) {
-    showToast('Por favor completa todos los datos de contacto.', 'error');
+    showToast('Por favor completa WhatsApp, tu nombre y el de tu mascota.', 'error');
     return;
   }
 
@@ -1016,9 +1028,10 @@ triageExecutionForm.addEventListener('submit', async (e) => {
 
   const payload = {
     tutor_telefono: cleanPhone,
+    tutor_email: tutorEmail || null,
     tutor_nombre: tutorName,
     paciente_nombre: petName,
-    especie: (activeTriageData && activeTriageData.species_detected) || 'Canino',
+    especie: petSpecies,
     respuestas_triaje: answersMap,
     modalidad: selectedModalidad,
     seleccion_horaria: selectedHorario,
@@ -1083,24 +1096,32 @@ function renderHoldStage(result, payload) {
   const finalAmount = result.monto_clp || selectedPrecio;
   const formattedPrice = `$${Number(finalAmount).toLocaleString('es-CL')} CLP`;
   holdSummaryPrice.textContent = formattedPrice;
-  btnConfirmPayText.textContent = `Confirmar y Pagar Ahora Sin Salir (${formattedPrice})`;
+  btnConfirmPayText.textContent = `Confirmar Reserva de Cupo (${formattedPrice})`;
 
-  // 2.5 Botón de Pago Nativo dentro de WhatsApp (Brain Flow / Cero Fricción)
+  const brandDoctorName = (activeBranding && activeBranding.nombre_fantasia)
+    ? activeBranding.nombre_fantasia.split('-')[0].trim()
+    : 'Dra. Daniela Alcázar';
+  const rawWaContact = (activeBranding && activeBranding.whatsapp_contacto)
+    ? activeBranding.whatsapp_contacto.replace(/[^0-9]/g, '')
+    : '56994128890';
+  const waTargetPhone = rawWaContact.length === 9 && rawWaContact.startsWith('9') ? `56${rawWaContact}` : (rawWaContact || '56994128890');
+
+  // 2.5 Botón de Pago / Comprobante directo por WhatsApp de la clínica
   const btnHoldWaFlow = document.getElementById('btn-hold-whatsapp-flow');
   if (btnHoldWaFlow) {
     const waFlowMsg =
-      `⚡ *CoVet — Pago Nativo en Chat (Sin Links Externos)*\n\n` +
-      `Hola Dra. Daniela, quiero confirmar y pagar aquí en el chat mi reserva *#${result.cita_id || activeTriageCitaId}*:\n` +
+      `🐾 *CoVet — Confirmación de Reserva #${result.cita_id || activeTriageCitaId}*\n\n` +
+      `Hola ${brandDoctorName}, acabo de reservar mi cupo y te envío el comprobante / coordinación:\n` +
       `• *Paciente:* ${payload.paciente_nombre} (${payload.especie})\n` +
       `• *Tutor(a):* ${payload.tutor_nombre} (${payload.tutor_telefono})\n` +
       `• *Modalidad:* ${payload.modalidad}\n` +
       `• *Bloque:* ${payload.seleccion_horaria}\n` +
       `• *Monto:* ${formattedPrice}`;
-    btnHoldWaFlow.href = `https://wa.me/56994128890?text=${encodeURIComponent(waFlowMsg)}`;
+    btnHoldWaFlow.href = `https://wa.me/${waTargetPhone}?text=${encodeURIComponent(waFlowMsg)}`;
   }
 
-  // 3. Link de Pago Externo (si fue configurado)
-  if (result.payment_link) {
+  // 3. Link MercadoPago oficial (solo si existe preferencia real de la clínica o link configurado)
+  if (result.payment_link && (result.payment_source === 'clinic_mercadopago' || !result.payment_link.includes('covet-urgencias'))) {
     externalPayLinkWrap.classList.remove('hidden');
     btnExternalPay.href = result.payment_link;
   } else {
@@ -1231,6 +1252,7 @@ btnNewTriage.addEventListener('click', () => {
   clientTriageStage.classList.add('hidden');
   clientHoldStage.classList.add('hidden');
   clientIntentHero.classList.remove('hidden');
+  if (clientPricingSection) clientPricingSection.classList.remove('hidden');
   clientIntentInput.value = '';
 });
 
@@ -3877,15 +3899,32 @@ async function initWhiteLabelBranding() {
       document.documentElement.style.setProperty('--teal-hover', data.color_secundario);
     }
 
-    // Actualizar Hero Principal si es otra clínica White-Label distinta a Dra. Daniela Alcázar
+    const cleanDoctorName = data.nombre_fantasia
+      ? data.nombre_fantasia.split('-')[0].trim()
+      : 'Clínica Veterinaria';
+
+    // White-Label 100% dinámico en todas las menciones de la UI Tutor
+    document.querySelectorAll('.js-brand-doctor-name').forEach(el => {
+      el.textContent = cleanDoctorName;
+    });
+
     const mainHeading = document.getElementById('daniela-main-heading');
     if (mainHeading && data.nombre_fantasia && !data.slug.includes('daniela')) {
-      mainHeading.textContent = data.nombre_fantasia;
+      mainHeading.textContent = `Orientación y Agenda en 45 segundos · ${cleanDoctorName}`;
     }
 
     const headerBrandTitle = document.getElementById('client-header-brand-title');
     if (headerBrandTitle && data.nombre_fantasia) {
-      headerBrandTitle.textContent = data.nombre_fantasia.split('-')[0].trim();
+      headerBrandTitle.textContent = cleanDoctorName;
+    }
+
+    const headerBrandSub = document.getElementById('client-header-brand-sub');
+    if (headerBrandSub && data.mensaje_bienvenida && !data.slug.includes('daniela')) {
+      headerBrandSub.textContent = data.mensaje_bienvenida;
+    }
+
+    if (data.nombre_fantasia) {
+      document.title = `${cleanDoctorName} — Portal Clínico & Triaje IA`;
     }
 
     // Actualizar Responsable del Tratamiento en el Modal de Privacidad Ley 21.719

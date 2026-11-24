@@ -4007,6 +4007,7 @@ class PrivacyOptOutRequest(BaseModel):
 
 class TriageExecuteRequest(BaseModel):
     tutor_telefono: str = Field(..., example="+56912345678")
+    tutor_email: Optional[str] = Field(default=None, max_length=120, description="Correo electrónico del tutor para envío de receta PDF y recordatorios")
     tutor_nombre: str = Field(..., example="Constanza Pérez")
     paciente_nombre: str = Field(..., example="Luna")
     especie: str = Field(default="Canino", example="Canino")
@@ -4263,6 +4264,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
     - Retorna cita_id, estado_reserva, hold_expires_at, monto_clp, payment_link y paciente_reconocido.
     """
     clean_phone = req.tutor_telefono.strip()
+    clean_tutor_email = _extract_valid_email(req.tutor_email)
     clean_tutor_name = req.tutor_nombre.strip() if req.tutor_nombre else "Tutor CoVet"
     clean_pet_name = req.paciente_nombre.strip() if req.paciente_nombre else "Mascota"
 
@@ -4286,6 +4288,8 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         paciente_reconocido = True
         if clean_tutor_name != "Tutor CoVet" and tutor.nombre != clean_tutor_name:
             tutor.nombre = clean_tutor_name
+        if clean_tutor_email and tutor.email != clean_tutor_email:
+            tutor.email = clean_tutor_email
         
         # Registro trazable Ley 21.719: cada finalidad queda registrada por separado
         tutor.consentimiento_ley21719 = True
@@ -4340,6 +4344,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             clinica_slug=target_slug,
             nombre=clean_tutor_name,
             telefono=clean_phone,
+            email=clean_tutor_email,
             consentimiento_ley21719=True,
             fecha_consentimiento=now,
             version_terminos=TERMINOS_VERSION,

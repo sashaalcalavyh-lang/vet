@@ -5548,6 +5548,122 @@ body.theme-light .mode-btn.active {
   cursor: default;
 }
 
+/* ======================================================== */
+/* 7. VISTA TUTOR PROPUESTA B: SPLIT MINIMAL Y LIMPIO       */
+/* ======================================================== */
+.client-minimal-trust {
+  margin-bottom: 1rem;
+  padding: 0.65rem 1rem;
+  border-radius: 12px;
+}
+
+.client-split-landing {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.15rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .client-split-landing {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 1.35rem;
+  }
+}
+
+.client-eyebrow-label {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--teal-primary, #0d9488);
+  margin-bottom: 0.35rem;
+}
+
+.client-card-clean {
+  padding: 1.5rem 1.45rem 1.25rem;
+  text-align: left;
+}
+
+.client-card-clean .client-canvas-header {
+  text-align: left;
+  margin-bottom: 1rem;
+}
+
+.client-card-clean .client-main-title {
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
+  margin-bottom: 0.45rem;
+  text-align: left;
+}
+
+.client-card-clean .client-main-subtitle {
+  margin: 0;
+  text-align: left;
+  font-size: 0.92rem;
+}
+
+.mic-compact-wrapper {
+  margin: 0.9rem auto;
+}
+
+.client-guard-footnote {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-dim, #475569);
+}
+
+.client-pricing-compact {
+  margin: 0;
+}
+
+.client-pricing-compact .daniela-pricing-card {
+  padding: 1.35rem 1.3rem;
+}
+
+.pricing-header-compact {
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.pricing-benefits-compact {
+  margin-bottom: 1rem;
+  gap: 0.5rem;
+}
+
+.pricing-benefits-compact .benefit-check-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.form-grid-client-step1 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.25rem;
+}
+
+.checkout-honest-grid {
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+}
+
+[data-theme="clinical-dark"] .client-guard-footnote,
+[data-theme="clinical-dark"] .pricing-header-compact {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+
 
 
 
