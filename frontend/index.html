@@ -16,9 +16,47 @@
     href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
+  <style id="critical-boot-css">
+    .hidden { display: none !important; }
+    html, body { margin: 0; padding: 0; background: #f8fafc; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; }
+    #covet-boot-splash {
+      position: fixed; inset: 0; z-index: 99999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem;
+      background: radial-gradient(circle at 20% 20%, #f0fdfa 0%, #f8fafc 60%);
+      color: #0f172a; transition: opacity 220ms ease, visibility 220ms ease;
+    }
+    #covet-boot-splash.is-ready { opacity: 0; visibility: hidden; pointer-events: none; }
+    .boot-spinner {
+      width: 34px; height: 34px; border-radius: 999px;
+      border: 3px solid rgba(13, 148, 136, 0.2); border-top-color: var(--teal-primary, #0d9488);
+      animation: covetBootSpin 0.75s linear infinite;
+    }
+    .boot-title { font-size: 0.92rem; font-weight: 700; letter-spacing: -0.01em; }
+    .boot-sub { font-size: 0.76rem; color: #64748b; }
+    @keyframes covetBootSpin { to { transform: rotate(360deg); } }
+  </style>
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var slug = (params.get('vet') || params.get('clinic') || 'dra-daniela-alcazar').toLowerCase().trim();
+        var raw = localStorage.getItem('covet_brand_cache:' + slug);
+        if (raw) {
+          var b = JSON.parse(raw);
+          if (b && b.color_primario) document.documentElement.style.setProperty('--teal-primary', b.color_primario);
+          if (b && b.color_secundario) document.documentElement.style.setProperty('--teal-hover', b.color_secundario);
+        }
+      } catch (_) {}
+    })();
+  </script>
 </head>
 
 <body class="theme-light" data-theme="clinical-light" data-active-view="client">
+  <div id="covet-boot-splash" aria-hidden="true">
+    <div class="boot-spinner"></div>
+    <div class="boot-title" id="boot-splash-title">Preparando tu portal clínico...</div>
+    <div class="boot-sub">Atención veterinaria protegida · Ley N° 21.719</div>
+  </div>
   <div class="app-wrapper">
     <!-- Barra Superior de Control: Switch Triple de Entrada + Selector de Tema -->
     <header class="top-control-bar">
@@ -61,7 +99,7 @@
           </div>
           <div class="trust-texts">
             <span class="trust-title" id="client-header-brand-title">Dra. Daniela Alcázar</span>
-            <span class="trust-sub" id="client-header-brand-sub">Domicilio &amp; Telemedicina · Colmevet &amp; Ley 21.719</span>
+            <span class="trust-sub" id="client-header-brand-sub">Atención a Domicilio &amp; Telemedicina · Ley N° 21.719</span>
           </div>
         </div>
         <div class="trust-status-pill">
@@ -213,6 +251,18 @@
 
       <!-- ESTADO 3: TRANSFORMACIÓN DINÁMICA (TRIAJE, PREGUNTAS Y AGENDA HÍBRIDA) -->
       <div class="client-triage-stage hidden" id="client-triage-stage">
+        <div class="triage-nav-bar">
+          <button type="button" class="btn-stage-back" id="btn-triage-back">
+            <span>←</span> Cambiar síntomas o servicio
+          </button>
+          <div class="triage-stepper" aria-label="Progreso de reserva">
+            <button type="button" class="step-pill done" id="step-go-intent-from-triage">1. Síntomas</button>
+            <span class="step-sep">›</span>
+            <span class="step-pill active">2. Datos y Hora</span>
+            <span class="step-sep">›</span>
+            <span class="step-pill">3. Confirmación</span>
+          </div>
+        </div>
         <!-- Cabecera de Triaje Semántica -->
         <div class="glass-panel triage-header-banner" id="triage-header-banner">
           <div class="triage-badge-pill" id="triage-urgency-badge">Atención Prioritaria</div>
@@ -331,6 +381,18 @@
 
       <!-- ESTADO 4: RESERVA TEMPORAL (HOLD_15_MIN), AVISO RECURRENTE Y PAGO -->
       <div class="client-hold-stage hidden" id="client-hold-stage">
+        <div class="triage-nav-bar">
+          <button type="button" class="btn-stage-back" id="btn-hold-back">
+            <span>←</span> Volver y editar datos u hora
+          </button>
+          <div class="triage-stepper" aria-label="Progreso de reserva">
+            <button type="button" class="step-pill done" id="step-go-intent-from-hold">1. Síntomas</button>
+            <span class="step-sep">›</span>
+            <button type="button" class="step-pill done" id="step-go-triage-from-hold">2. Datos y Hora</button>
+            <span class="step-sep">›</span>
+            <span class="step-pill active">3. Confirmación</span>
+          </div>
+        </div>
         <!-- Banner de Paciente Recurrente (si paciente_reconocido == true) -->
         <div class="glass-panel patient-recognized-banner hidden" id="patient-recognized-banner">
           <div class="recognized-icon">✨</div>
@@ -2287,7 +2349,7 @@
 
     <!-- Footer General -->
     <footer class="app-footer">
-      <p>CoVet • Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp • Monorepo Hetzner VPS + Vercel</p>
+      <p>Portal Clínico Veterinario · Protección de Datos Ley N° 21.719 · Tecnología CoVet</p>
     </footer>
   </div>
 

@@ -409,10 +409,22 @@ function buildQueryWithVet(viewName) {
   return `?view=${encodeURIComponent(viewName)}`;
 }
 
+function dismissBootSplash() {
+  const splash = document.getElementById('covet-boot-splash');
+  if (!splash || splash.classList.contains('is-ready')) return;
+  splash.classList.add('is-ready');
+  setTimeout(() => {
+    if (splash && splash.parentNode) splash.style.display = 'none';
+  }, 260);
+}
+
+// Timeout de seguridad para nunca bloquear la interfaz si una petición externa demora
+setTimeout(dismissBootSplash, 1100);
+
 // Selector de Modo Principal (Cliente vs Veterinario vs SuperAdmin Sasha)
 function switchMainMode(mode) {
   if (mode === 'client') {
-    // 1. UI Switch Buttons
+    // 1. UI Switch Buttons (ocultar botón Admin al tutor si no hay sesión Admin activa)
     btnModeClient.classList.add('active');
     btnModeClient.setAttribute('aria-selected', 'true');
     btnModeVet.classList.remove('active');
@@ -420,6 +432,9 @@ function switchMainMode(mode) {
     if (btnModeAdmin) {
       btnModeAdmin.classList.remove('active');
       btnModeAdmin.setAttribute('aria-selected', 'false');
+      if (!getAdminKey()) {
+        btnModeAdmin.classList.add('hidden');
+      }
     }
 
     // 2. Vistas
@@ -457,6 +472,7 @@ function switchMainMode(mode) {
     activateVetView();
 
   } else if (mode === 'admin') {
+    if (btnModeAdmin) btnModeAdmin.classList.remove('hidden');
     if (!getAdminKey()) {
       if (modalAdminAuth) {
         modalAdminAuth.classList.remove('hidden');
@@ -705,14 +721,23 @@ demoChips.forEach(chip => {
 // Enviar con botón o tecla Enter
 btnClientSend.addEventListener('click', () => {
   const text = clientIntentInput.value.trim();
-  if (text) submitClientIntent(text);
+  if (!text) {
+    showToast('Describe brevemente los síntomas o elige uno de los accesos rápidos.', 'info');
+    clientIntentInput.focus();
+    return;
+  }
+  submitClientIntent(text);
 });
 
 clientIntentInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     const text = clientIntentInput.value.trim();
-    if (text) submitClientIntent(text);
+    if (!text) {
+      showToast('Describe brevemente los síntomas o elige uno de los accesos rápidos.', 'info');
+      return;
+    }
+    submitClientIntent(text);
   }
 });
 
@@ -892,7 +917,7 @@ function renderHybridScheduleSelector(data) {
           <div class="urgent-option-card modality-choice-card ${!wantsTelemed ? 'selected' : ''}" data-mod="DOMICILIO" data-price="${pricing.domicilio_programado || 25000}">
             <span class="card-top-badge">🏠 ATENCIÓN EN CASA</span>
             <h4 class="urgent-card-title">Visita Veterinaria a Domicilio</h4>
-            <p class="urgent-card-desc">La Dra. Daniela Alcázar acude a tu hogar sin estrés de traslado para tu mascota.</p>
+            <p class="urgent-card-desc">${escapeHtml((activeBranding && activeBranding.nombre_fantasia ? activeBranding.nombre_fantasia.split('-')[0].trim() : 'El profesional'))} acude a tu hogar sin estrés de traslado para tu mascota.</p>
             <div class="urgent-card-price">$${Number(pricing.domicilio_programado || 25000).toLocaleString('es-CL')} CLP</div>
           </div>
 
@@ -1238,6 +1263,37 @@ function renderConfirmedStage(data) {
   protocolTutorMessage.textContent = guide.mensaje_tutor || 'Tu cita ya está agendada. Nuestro equipo médico está al tanto de tu caso.';
 }
 
+function navigateClientStage(stageName) {
+  if (holdTimerInterval && stageName !== 'hold') {
+    clearInterval(holdTimerInterval);
+  }
+  clientEvaluatingCard.classList.add('hidden');
+  clientTriageStage.classList.toggle('hidden', stageName !== 'triage');
+  clientHoldStage.classList.toggle('hidden', stageName !== 'hold');
+  clientConfirmedStage.classList.toggle('hidden', stageName !== 'confirmed');
+
+  const isLanding = stageName === 'intent';
+  clientIntentHero.classList.toggle('hidden', !isLanding);
+  if (clientPricingSection) clientPricingSection.classList.toggle('hidden', !isLanding);
+
+  const viewTop = document.getElementById('view-client');
+  if (viewTop) {
+    viewTop.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+const btnTriageBack = document.getElementById('btn-triage-back');
+const stepGoIntentFromTriage = document.getElementById('step-go-intent-from-triage');
+const btnHoldBack = document.getElementById('btn-hold-back');
+const stepGoTriageFromHold = document.getElementById('step-go-triage-from-hold');
+const stepGoIntentFromHold = document.getElementById('step-go-intent-from-hold');
+
+if (btnTriageBack) btnTriageBack.addEventListener('click', () => navigateClientStage('intent'));
+if (stepGoIntentFromTriage) stepGoIntentFromTriage.addEventListener('click', () => navigateClientStage('intent'));
+if (btnHoldBack) btnHoldBack.addEventListener('click', () => navigateClientStage('triage'));
+if (stepGoTriageFromHold) stepGoTriageFromHold.addEventListener('click', () => navigateClientStage('triage'));
+if (stepGoIntentFromHold) stepGoIntentFromHold.addEventListener('click', () => navigateClientStage('intent'));
+
 // Botón de Salto al Modo Veterinario en Demo de Venta
 btnSwitchVetDemo.addEventListener('click', () => {
   switchMainMode('vet');
@@ -1248,12 +1304,8 @@ btnSwitchVetDemo.addEventListener('click', () => {
 
 // Botón para Realizar Otra Consulta
 btnNewTriage.addEventListener('click', () => {
-  clientConfirmedStage.classList.add('hidden');
-  clientTriageStage.classList.add('hidden');
-  clientHoldStage.classList.add('hidden');
-  clientIntentHero.classList.remove('hidden');
-  if (clientPricingSection) clientPricingSection.classList.remove('hidden');
   clientIntentInput.value = '';
+  navigateClientStage('intent');
 });
 
 
@@ -3919,13 +3971,28 @@ async function initWhiteLabelBranding() {
     }
 
     const headerBrandSub = document.getElementById('client-header-brand-sub');
-    if (headerBrandSub && data.mensaje_bienvenida && !data.slug.includes('daniela')) {
-      headerBrandSub.textContent = data.mensaje_bienvenida;
+    if (headerBrandSub) {
+      if (data.registro_profesional) {
+        headerBrandSub.textContent = `Atención a Domicilio & Telemedicina · ${data.registro_profesional} · Ley N° 21.719`;
+      } else if (data.mensaje_bienvenida && !data.slug.includes('daniela')) {
+        headerBrandSub.textContent = data.mensaje_bienvenida;
+      } else {
+        headerBrandSub.textContent = 'Atención a Domicilio & Telemedicina · Ley N° 21.719';
+      }
     }
 
     if (data.nombre_fantasia) {
       document.title = `${cleanDoctorName} — Portal Clínico & Triaje IA`;
     }
+
+    // Guardar caché visual instantáneo para evitar parpadeo (FOUC) en la próxima carga
+    try {
+      localStorage.setItem(`covet_brand_cache:${data.slug}`, JSON.stringify({
+        color_primario: data.color_primario,
+        color_secundario: data.color_secundario,
+        nombre_fantasia: data.nombre_fantasia
+      }));
+    } catch (_) {}
 
     // Actualizar Responsable del Tratamiento en el Modal de Privacidad Ley 21.719
     const controllerText = document.getElementById('privacy-controller-text');
@@ -3939,6 +4006,8 @@ async function initWhiteLabelBranding() {
     console.log(`[White-Label] Marca cargada: ${data.nombre_fantasia} (${data.slug})`);
   } catch (err) {
     console.warn('[White-Label] Error cargando branding:', err);
+  } finally {
+    dismissBootSplash();
   }
 }
 
@@ -4513,8 +4582,28 @@ document.querySelectorAll('.zf-method-card').forEach(btn => {
       const drawerSub = document.getElementById('zf-inline-card-sub');
       if (drawerSub) drawerSub.classList.toggle('hidden', method !== 'CARD_INLINE');
     } else if (target === 'hold') {
-      const drawerHold = document.getElementById('zf-inline-card-hold');
-      if (drawerHold) drawerHold.classList.toggle('hidden', method !== 'CARD_INLINE');
+      if (method === 'MERCADOPAGO' && externalPayLinkWrap && externalPayLinkWrap.classList.contains('hidden')) {
+        showToast('Esta clínica opera con Transferencia Directa ($0 comisión) o WhatsApp.', 'info');
+      }
+    }
+  });
+});
+
+// Accesibilidad UX: cerrar modales abiertos con tecla Escape o clic en el fondo
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(m => {
+      if (m.id !== 'modal-vet-pin' && m.id !== 'modal-admin-auth') {
+        m.classList.add('hidden');
+      }
+    });
+  }
+});
+
+document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop && backdrop.id !== 'modal-vet-pin' && backdrop.id !== 'modal-admin-auth') {
+      backdrop.classList.add('hidden');
     }
   });
 });

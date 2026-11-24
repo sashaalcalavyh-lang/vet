@@ -5663,6 +5663,77 @@ body.theme-light .mode-btn.active {
   border-color: rgba(255, 255, 255, 0.1);
 }
 
+/* Barra de Navegación "Volver atrás" y Stepper de Pasos */
+.triage-nav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.btn-stage-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-glass, rgba(15, 23, 42, 0.14));
+  background: var(--bg-card, rgba(255, 255, 255, 0.85));
+  color: var(--text-main, #0f172a);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.btn-stage-back:hover {
+  border-color: var(--teal-primary, #0d9488);
+  transform: translateX(-2px);
+}
+
+.triage-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+}
+
+.step-pill {
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--text-dim, #64748b);
+  font-weight: 600;
+}
+
+button.step-pill {
+  cursor: pointer;
+}
+
+.step-pill.done {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.step-pill.done:hover {
+  border-color: #10b981;
+}
+
+.step-pill.active {
+  background: var(--teal-primary, #0d9488);
+  color: #ffffff;
+}
+
+.step-sep {
+  color: var(--text-dim, #94a3b8);
+  font-weight: 700;
+}
+
 
 
 
