@@ -4207,8 +4207,8 @@ async def client_intent(
             motivo = "Consulta preventiva o control de rutina"
             questions = [
                 "¿Cuándo fue la última vez que recibió vacunas o antiparasitarios?",
-                "¿Ha presentado cambios recientes en su apetito o consumo de agua?",
-                "¿Prefieres atención veterinaria en tu domicilio o consulta por telemedicina?"
+                "¿Ha presentado cambios recientes en su apetito, ánimo o consumo de agua?",
+                "¿Cuál es su edad/peso aproximado o qué duda principal quieres resolver en la consulta?"
             ]
 
         if any(w in texto_l for w in ["conej", "bunny", "gazap"]):

@@ -789,6 +789,31 @@ async function submitClientIntent(symptomsText) {
   }
 }
 
+function updateTriageSpeciesBadge(speciesVal) {
+  const cleanSpecies = (speciesVal || 'Canino').trim();
+  const spLower = cleanSpecies.toLowerCase();
+  const speciesEmoji = spLower.includes('felin') || spLower.includes('gat')
+    ? '🐱'
+    : spLower.includes('conej')
+    ? '🐰'
+    : spLower.includes('cuy') || spLower.includes('cobay')
+    ? '🐹'
+    : spLower.includes('eriz')
+    ? '🦔'
+    : spLower.includes('otro')
+    ? '🐾'
+    : '🐶';
+  if (triageSpeciesTag) {
+    triageSpeciesTag.textContent = `${speciesEmoji} ${cleanSpecies}`;
+  }
+}
+
+if (clientPetSpecies) {
+  clientPetSpecies.addEventListener('change', () => {
+    updateTriageSpeciesBadge(clientPetSpecies.value);
+  });
+}
+
 // Renderizado de la Pantalla Dinámica de Triaje
 function renderTriageStage(data) {
   const urgency = data.urgency_level || 'LOW';
@@ -814,35 +839,33 @@ function renderTriageStage(data) {
     triageUrgencyBadge.textContent = data.urgency_badge || 'CONSULTA PREVENTIVA / RUTINA';
   }
 
-  const species = data.species_detected || 'Canino';
-  const spLower = species.toLowerCase();
-  const speciesEmoji = spLower.includes('felin') || spLower.includes('gat')
-    ? '🐱'
-    : spLower.includes('conej')
-    ? '🐰'
-    : spLower.includes('cuy') || spLower.includes('cobay')
-    ? '🐹'
-    : spLower.includes('eriz')
-    ? '🦔'
-    : '🐶';
-  triageSpeciesTag.textContent = `${speciesEmoji} ${species}`;
+  updateTriageSpeciesBadge(detectedSpecies);
   triageMotivoTitle.textContent = data.motivo_resumido || 'Consulta Clínica';
   triageRecommendationText.textContent = data.first_aid_preview || 'Nuestro Agente Clínico ha estructurado el protocolo de atención para tu mascota.';
 
-  // b) Inyección Dinámica de Preguntas Clínicas de Claude
+  // b) Inyección Dinámica de Preguntas Clínicas (filtrando preguntas redundantes de domicilio/telemedicina)
   dynamicQuestionsList.innerHTML = '';
-  const questions = data.dynamic_questions || [
-    '¿Hace cuánto tiempo comenzaron los síntomas?',
-    '¿Ha recibido medicamentos o tiene antecedentes médicos?',
-    '¿Mantiene apetito y consumo de agua normal?'
-  ];
+  const rawQuestions = Array.isArray(data.dynamic_questions) && data.dynamic_questions.length > 0
+    ? data.dynamic_questions
+    : [
+        '¿Hace cuánto tiempo comenzaron los síntomas?',
+        '¿Ha recibido medicamentos o tiene antecedentes médicos?',
+        '¿Mantiene apetito y consumo de agua normal?'
+      ];
+  const questions = rawQuestions.map(q => {
+    const ql = String(q || '').toLowerCase();
+    if (ql.includes('domicilio') && ql.includes('telemedicina')) {
+      return '¿Cuál es su edad/peso aproximado o qué duda principal quieres resolver en la consulta?';
+    }
+    return q;
+  });
 
   questions.forEach((q, idx) => {
     const qDiv = document.createElement('div');
     qDiv.className = 'dynamic-question-item';
     qDiv.innerHTML = `
       <label for="dyn-q-${idx}"><strong>${idx + 1}.</strong> ${escapeHtml(q)}</label>
-      <input type="text" id="dyn-q-${idx}" name="question_${idx}" required class="clinical-input" placeholder="Tu respuesta...">
+      <input type="text" id="dyn-q-${idx}" name="question_${idx}" required class="clinical-input" placeholder="Escribe brevemente tu respuesta...">
     `;
     dynamicQuestionsList.appendChild(qDiv);
   });
@@ -906,108 +929,153 @@ function renderHybridScheduleSelector(data) {
 
     const rawIntent = (clientIntentInput && clientIntentInput.value ? clientIntentInput.value : '').toLowerCase();
     const wantsTelemed = rawIntent.includes('telemedicina') || rawIntent.includes('online') || rawIntent.includes('video');
+    const wantsDomicilio = !wantsTelemed && (rawIntent.includes('domicilio') || rawIntent.includes('casa') || rawIntent.includes('visita'));
+    const preselectedModality = wantsTelemed ? 'TELEMEDICINA' : (wantsDomicilio ? 'DOMICILIO' : null);
 
     selectedModalidad = wantsTelemed ? 'TELEMEDICINA' : 'DOMICILIO';
     selectedHorario = slots[0];
     selectedPrecio = wantsTelemed ? (pricing.telemedicina || 15000) : (pricing.domicilio_programado || 25000);
 
-    hybridScheduleContainer.innerHTML = `
-      <div class="standard-schedule-wrap">
-        <div class="urgent-schedule-grid" style="margin-bottom: 0.9rem;">
-          <div class="urgent-option-card modality-choice-card ${!wantsTelemed ? 'selected' : ''}" data-mod="DOMICILIO" data-price="${pricing.domicilio_programado || 25000}">
-            <span class="card-top-badge">🏠 ATENCIÓN EN CASA</span>
-            <h4 class="urgent-card-title">Visita Veterinaria a Domicilio</h4>
-            <p class="urgent-card-desc">${escapeHtml((activeBranding && activeBranding.nombre_fantasia ? activeBranding.nombre_fantasia.split('-')[0].trim() : 'El profesional'))} acude a tu hogar sin estrés de traslado para tu mascota.</p>
-            <div class="urgent-card-price">$${Number(pricing.domicilio_programado || 25000).toLocaleString('es-CL')} CLP</div>
-          </div>
+    const doctorDisplay = escapeHtml(
+      activeBranding && activeBranding.nombre_fantasia
+        ? activeBranding.nombre_fantasia.split('-')[0].trim()
+        : 'El profesional'
+    );
+    const priceDom = Number(pricing.domicilio_programado || 25000).toLocaleString('es-CL');
+    const priceTel = Number(pricing.telemedicina || 15000).toLocaleString('es-CL');
 
-          <div class="urgent-option-card modality-choice-card ${wantsTelemed ? 'selected' : ''}" data-mod="TELEMEDICINA" data-price="${pricing.telemedicina || 15000}">
-            <span class="card-top-badge">💻 VIDEOCONSULTA ONLINE</span>
-            <h4 class="urgent-card-title">Consulta por Telemedicina</h4>
-            <p class="urgent-card-desc">Evaluación clínica por videollamada, orientación, control y emisión de Receta Digital PDF.</p>
-            <div class="urgent-card-price">$${Number(pricing.telemedicina || 15000).toLocaleString('es-CL')} CLP</div>
-          </div>
-        </div>
+    const renderStandardModalityUI = (focusedMode) => {
+      const showBoth = !focusedMode;
+      const isTele = selectedModalidad === 'TELEMEDICINA';
+      const slotsTitle = isTele
+        ? 'Horarios disponibles hoy para Videoconsulta:'
+        : 'Horarios disponibles hoy para Visita a Domicilio:';
 
-        <div class="exact-slots-row">
-          <span class="exact-slots-label">Cupos de hora exacta disponibles para hoy:</span>
-          ${slots.map((slot, i) => `
-            <button type="button" class="btn-exact-slot ${i === 0 ? 'selected' : ''}" data-slot="${slot}">
-              🕒 ${slot} hrs
+      const modalityBlockHtml = showBoth
+        ? `
+          <div class="urgent-schedule-grid" style="margin-bottom: 1rem;">
+            <div class="urgent-option-card modality-choice-card ${!isTele ? 'selected' : ''}" data-mod="DOMICILIO" data-price="${pricing.domicilio_programado || 25000}">
+              <span class="card-top-badge">🏠 ATENCIÓN EN CASA</span>
+              <h4 class="urgent-card-title">Visita Veterinaria a Domicilio</h4>
+              <p class="urgent-card-desc">${doctorDisplay} acude a tu hogar sin estrés de traslado para tu mascota.</p>
+              <div class="urgent-card-price">$${priceDom} CLP</div>
+            </div>
+            <div class="urgent-option-card modality-choice-card ${isTele ? 'selected' : ''}" data-mod="TELEMEDICINA" data-price="${pricing.telemedicina || 15000}">
+              <span class="card-top-badge">💻 VIDEOCONSULTA ONLINE</span>
+              <h4 class="urgent-card-title">Consulta por Telemedicina</h4>
+              <p class="urgent-card-desc">Evaluación clínica por videollamada, orientación, control y emisión de Receta Digital PDF.</p>
+              <div class="urgent-card-price">$${priceTel} CLP</div>
+            </div>
+          </div>`
+        : `
+          <div class="modality-focused-bar">
+            <div class="modality-focused-info">
+              <span class="card-top-badge">${isTele ? '💻 MODALIDAD ELEGIDA · VIDEOCONSULTA' : '🏠 MODALIDAD ELEGIDA · EN CASA'}</span>
+              <div class="modality-focused-title">
+                <strong>${isTele ? 'Consulta por Telemedicina' : 'Visita Veterinaria a Domicilio'}</strong>
+                <span class="modality-focused-price">$${isTele ? priceTel : priceDom} CLP</span>
+              </div>
+              <p class="urgent-card-desc">${isTele ? 'Videollamada clínica, indicaciones y Receta Digital PDF firmada.' : `${doctorDisplay} acude a tu hogar sin estrés de traslado.`}</p>
+            </div>
+            <button type="button" class="btn-switch-modality-inline" id="btn-switch-modality-inline">
+              ${isTele ? `Cambiar a Domicilio ($${priceDom})` : `Cambiar a Telemedicina ($${priceTel})`}
             </button>
-          `).join('')}
-        </div>
+          </div>`;
 
-        <div class="home-window-toggle-box" id="home-window-toggle-wrapper">
-          <button type="button" class="btn-toggle-home-window" id="btn-toggle-home-window">
-            <span>🚗 ¿Visita a domicilio? Prefiero elegir ventana de horario flexible</span>
-            <span id="window-toggle-arrow">▼</span>
-          </button>
-          <div class="home-windows-subgrid hidden" id="home-windows-subgrid">
-            <button type="button" class="btn-window-slot" data-slot="VENTANA_MANANA_10_13" data-label="Mañana (10:00 - 13:00 hrs)">
-              <span class="window-name">🌅 Ventana Mañana (10:00 – 13:00)</span>
-              <span class="window-price">$${Number(pricing.domicilio_programado || 25000).toLocaleString('es-CL')} CLP</span>
+      const domWindowsHtml = isTele
+        ? ''
+        : `
+          <div class="home-window-toggle-box" id="home-window-toggle-wrapper">
+            <button type="button" class="btn-toggle-home-window" id="btn-toggle-home-window">
+              <span>🚗 ¿Prefieres ventana de horario flexible para domicilio?</span>
+              <span id="window-toggle-arrow">▼</span>
             </button>
-            <button type="button" class="btn-window-slot" data-slot="VENTANA_TARDE_15_19" data-label="Tarde (15:00 - 19:00 hrs)">
-              <span class="window-name">🌇 Ventana Tarde (15:00 – 19:00)</span>
-              <span class="window-price">$${Number(pricing.domicilio_programado || 25000).toLocaleString('es-CL')} CLP</span>
-            </button>
+            <div class="home-windows-subgrid hidden" id="home-windows-subgrid">
+              <button type="button" class="btn-window-slot" data-slot="VENTANA_MANANA_10_13" data-label="Mañana (10:00 - 13:00 hrs)">
+                <span class="window-name">🌅 Ventana Mañana (10:00 – 13:00)</span>
+                <span class="window-price">$${priceDom} CLP</span>
+              </button>
+              <button type="button" class="btn-window-slot" data-slot="VENTANA_TARDE_15_19" data-label="Tarde (15:00 - 19:00 hrs)">
+                <span class="window-name">🌇 Ventana Tarde (15:00 – 19:00)</span>
+                <span class="window-price">$${priceDom} CLP</span>
+              </button>
+            </div>
+          </div>`;
+
+      hybridScheduleContainer.innerHTML = `
+        <div class="standard-schedule-wrap">
+          ${modalityBlockHtml}
+          <div class="exact-slots-row">
+            <span class="exact-slots-label">${slotsTitle}</span>
+            ${slots.map((slot) => `
+              <button type="button" class="btn-exact-slot ${selectedHorario === slot ? 'selected' : ''}" data-slot="${slot}">
+                🕒 ${slot} hrs
+              </button>
+            `).join('')}
           </div>
+          ${domWindowsHtml}
         </div>
-      </div>
-    `;
+      `;
 
-    // Listeners para selector de modalidad (Domicilio vs Telemedicina)
-    const modCards = hybridScheduleContainer.querySelectorAll('.modality-choice-card');
-    const exactSlotBtns = hybridScheduleContainer.querySelectorAll('.btn-exact-slot');
-    const windowSlotBtns = hybridScheduleContainer.querySelectorAll('.btn-window-slot');
-    const btnToggle = hybridScheduleContainer.querySelector('#btn-toggle-home-window');
-    const subgrid = hybridScheduleContainer.querySelector('#home-windows-subgrid');
-    const arrow = hybridScheduleContainer.querySelector('#window-toggle-arrow');
-
-    modCards.forEach(card => {
-      card.addEventListener('click', () => {
-        modCards.forEach(c => c.classList.remove('selected'));
-        card.classList.add('selected');
-        selectedModalidad = card.getAttribute('data-mod');
-        selectedPrecio = parseInt(card.getAttribute('data-price'), 10);
-      });
-    });
-
-    exactSlotBtns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        exactSlotBtns.forEach(b => b.classList.remove('selected'));
-        windowSlotBtns.forEach(b => b.classList.remove('selected'));
-        btn.classList.add('selected');
-        selectedHorario = btn.getAttribute('data-slot');
-      });
-    });
-
-    // Toggle de Ventanas
-    btnToggle.addEventListener('click', () => {
-      const isClosed = subgrid.classList.contains('hidden');
-      if (isClosed) {
-        subgrid.classList.remove('hidden');
-        arrow.textContent = '▲';
-      } else {
-        subgrid.classList.add('hidden');
-        arrow.textContent = '▼';
-      }
-    });
-
-    windowSlotBtns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        exactSlotBtns.forEach(b => b.classList.remove('selected'));
-        windowSlotBtns.forEach(b => b.classList.remove('selected'));
-        btn.classList.add('selected');
-        selectedModalidad = 'DOMICILIO';
-        selectedPrecio = pricing.domicilio_programado || 25000;
-        modCards.forEach(c => {
-          c.classList.toggle('selected', c.getAttribute('data-mod') === 'DOMICILIO');
+      const btnSwitchInline = hybridScheduleContainer.querySelector('#btn-switch-modality-inline');
+      if (btnSwitchInline) {
+        btnSwitchInline.addEventListener('click', () => {
+          selectedModalidad = selectedModalidad === 'TELEMEDICINA' ? 'DOMICILIO' : 'TELEMEDICINA';
+          selectedPrecio = selectedModalidad === 'TELEMEDICINA' ? (pricing.telemedicina || 15000) : (pricing.domicilio_programado || 25000);
+          if (!slots.includes(selectedHorario)) selectedHorario = slots[0];
+          renderStandardModalityUI(selectedModalidad);
         });
-        selectedHorario = btn.getAttribute('data-label');
+      }
+
+      const modCards = hybridScheduleContainer.querySelectorAll('.modality-choice-card');
+      const exactSlotBtns = hybridScheduleContainer.querySelectorAll('.btn-exact-slot');
+      const windowSlotBtns = hybridScheduleContainer.querySelectorAll('.btn-window-slot');
+      const btnToggle = hybridScheduleContainer.querySelector('#btn-toggle-home-window');
+      const subgrid = hybridScheduleContainer.querySelector('#home-windows-subgrid');
+      const arrow = hybridScheduleContainer.querySelector('#window-toggle-arrow');
+
+      modCards.forEach(card => {
+        card.addEventListener('click', () => {
+          const nextMod = card.getAttribute('data-mod');
+          selectedModalidad = nextMod;
+          selectedPrecio = parseInt(card.getAttribute('data-price'), 10);
+          if (nextMod === 'TELEMEDICINA' && !slots.includes(selectedHorario)) {
+            selectedHorario = slots[0];
+          }
+          renderStandardModalityUI(null);
+        });
       });
-    });
+
+      exactSlotBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          exactSlotBtns.forEach(b => b.classList.remove('selected'));
+          windowSlotBtns.forEach(b => b.classList.remove('selected'));
+          btn.classList.add('selected');
+          selectedHorario = btn.getAttribute('data-slot');
+        });
+      });
+
+      if (btnToggle && subgrid && arrow) {
+        btnToggle.addEventListener('click', () => {
+          const isClosed = subgrid.classList.contains('hidden');
+          subgrid.classList.toggle('hidden', !isClosed);
+          arrow.textContent = isClosed ? '▲' : '▼';
+        });
+      }
+
+      windowSlotBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          exactSlotBtns.forEach(b => b.classList.remove('selected'));
+          windowSlotBtns.forEach(b => b.classList.remove('selected'));
+          btn.classList.add('selected');
+          selectedModalidad = 'DOMICILIO';
+          selectedPrecio = pricing.domicilio_programado || 25000;
+          selectedHorario = btn.getAttribute('data-label');
+        });
+      });
+    };
+
+    renderStandardModalityUI(preselectedModality);
   }
 }
 
@@ -3942,13 +4010,16 @@ async function initWhiteLabelBranding() {
     activeVetSlug = data.slug;
     activeBranding = data;
 
-    // Aplicar colores corporativos personalizados (Fucsia/Magenta #E91E63 para Dra. Daniela Alcázar)
+    // Aplicar colores corporativos personalizados en :root (propagan a toda la UI sin ser pisados por body.theme-light)
     if (data.color_primario) {
       document.documentElement.style.setProperty('--teal-primary', data.color_primario);
-      document.documentElement.style.setProperty('--teal-glow', `${data.color_primario}40`);
+      document.documentElement.style.setProperty('--teal-glow', `${data.color_primario}33`);
+      document.documentElement.style.setProperty('--daniela-magenta', data.color_primario);
+      document.documentElement.style.setProperty('--border-highlight', `${data.color_primario}55`);
     }
     if (data.color_secundario) {
       document.documentElement.style.setProperty('--teal-hover', data.color_secundario);
+      document.documentElement.style.setProperty('--daniela-magenta-dark', data.color_secundario);
     }
 
     const cleanDoctorName = data.nombre_fantasia
