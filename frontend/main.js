@@ -634,6 +634,9 @@ const clientTutorEmail = document.getElementById('client-tutor-email');
 const clientTutorName = document.getElementById('client-tutor-name');
 const clientPetName = document.getElementById('client-pet-name');
 const clientPetSpecies = document.getElementById('client-pet-species');
+const clientPetBreed = document.getElementById('client-pet-breed');
+const clientPetColor = document.getElementById('client-pet-color');
+const clientPetAge = document.getElementById('client-pet-age');
 const clientPricingSection = document.getElementById('daniela-pricing-section');
 const dynamicQuestionsList = document.getElementById('dynamic-questions-list');
 const hybridScheduleContainer = document.getElementById('hybrid-schedule-container');
@@ -1105,6 +1108,9 @@ triageExecutionForm.addEventListener('submit', async (e) => {
   const tutorName = clientTutorName.value.trim();
   const petName = clientPetName.value.trim();
   const petSpecies = clientPetSpecies ? clientPetSpecies.value : ((activeTriageData && activeTriageData.species_detected) || 'Canino');
+  const petBreed = clientPetBreed ? clientPetBreed.value.trim() : '';
+  const petColor = clientPetColor ? clientPetColor.value.trim() : '';
+  const petAge = clientPetAge ? clientPetAge.value.trim() : '';
 
   if (!phone || !tutorName || !petName) {
     showToast('Por favor completa WhatsApp, tu nombre y el de tu mascota.', 'error');
@@ -1142,6 +1148,9 @@ triageExecutionForm.addEventListener('submit', async (e) => {
     tutor_nombre: tutorName,
     paciente_nombre: petName,
     especie: petSpecies,
+    raza: petBreed || null,
+    color: petColor || null,
+    edad: petAge || null,
     respuestas_triaje: answersMap,
     modalidad: selectedModalidad,
     seleccion_horaria: selectedHorario,

@@ -160,25 +160,200 @@ def _fallback_por_urgencia(texto_norm: str, especie: str) -> Dict[str, Any]:
     }
 
 
-def _triaje_fallback_bd(texto: str) -> Dict[str, Any]:
-    """Motor de triaje local basado en la BD de preguntas por especie y similitud."""
+# Razas con características especiales que modifican las preguntas de triaje
+RAZAS_BRAQUICEFALAS = {
+    "french bulldog", "bulldog frances", "bulldog francés", "bulldog inglés",
+    "bulldog ingles", "pug", "carlino", "boston terrier", "shih tzu",
+    "pekinés", "pekin", "pekinés", "lhasa apso", "boxer", "mastín",
+    "persa", "exotic shorthair", "himalayo", "british shorthair"
+}
+RAZAS_GIGANTES = {
+    "gran danés", "gran danes", "san bernardo", "mastín napolitano",
+    "mastin napolitano", "dóberman", "doberman", "rottweiler", "akita",
+    "terranova", "terranova", "leonberger", "irish wolfhound"
+}
+RAZAS_PEQUEÑAS = {
+    "chihuahua", "yorkshire", "yorkie", "pomerania", "maltes", "maltés",
+    "caniche", "poodle", "shih tzu", "bichon", "papillon", "pinscher miniatura"
+}
+
+
+def _detectar_raza(texto: str) -> Optional[str]:
+    """Intenta detectar la raza mencionada en el texto."""
+    tl = texto.lower()
+    razas_conocidas = [
+        "french bulldog", "bulldog frances", "bulldog francés", "bulldog inglés",
+        "bulldog ingles", "labrador", "golden retriever", "pastor alemán",
+        "pastor aleman", "border collie", "husky", "siberiano", "beagle",
+        "boxer", "rottweiler", "dóberman", "doberman", "chihuahua",
+        "yorkshire", "yorkie", "pomerania", "maltes", "maltés", "caniche",
+        "poodle", "shih tzu", "bichon", "papillon", "pinscher", "pug",
+        "carlino", "boston terrier", "cocker spaniel", "cocker", "schnauzer",
+        "dálmata", "dalmata", "gran danés", "gran danes", "san bernardo",
+        "akita", "shiba inu", "shiba", "mestizo", "quiltro", "criollo",
+        "siames", "siames", "persa", "maine coon", "ragdoll", "british shorthair",
+        "sphynx", "sphynx", "bengalí", "bengali", "scottish fold",
+        "himalayo", "exotic shorthair", "angora", "russian blue"
+    ]
+    for raza in razas_conocidas:
+        if raza in tl:
+            return raza.title()
+    return None
+
+
+def _detectar_edad(texto: str) -> Optional[str]:
+    """Intenta detectar la edad mencionada en el texto."""
+    tl = texto.lower()
+    # Buscar patrones como "de 2 años", "tiene 6 meses", "cachorro", "adulto", "senior"
+    import re
+    m = re.search(r"(\d+)\s*(año|años|mes|meses|semana|semanas)", tl)
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
+    for palabra in ["cachorro", "cachorra", "gatito", "gatita", "cachorrito", "bebé", "bebe", "adulto", "adulta", "senior", "viejo", "vieja", "anciano", "anciana"]:
+        if palabra in tl:
+            return palabra
+    return None
+
+
+def _detectar_color(texto: str) -> Optional[str]:
+    """Intenta detectar el color/pelaje mencionado en el texto."""
+    tl = texto.lower()
+    colores = [
+        "blanco", "negro", "marrón", "marron", "café", "cafe", "gris",
+        "atigrado", "manchado", "tricolor", "bicolor", "golden", "dorado",
+        "crema", "beige", "rojo", "naranja", "amarillo", "azul", "chocolate",
+        "canela", "arena", "plateado", "silver"
+    ]
+    for color in colores:
+        if color in tl:
+            return color
+    return None
+
+
+def _es_braquicefalo(raza: Optional[str]) -> bool:
+    if not raza:
+        return False
+    return raza.lower() in RAZAS_BRAQUICEFALAS
+
+
+def _enriquecer_preguntas(
+    preguntas: List[str],
+    especie: str,
+    raza: Optional[str],
+    color: Optional[str],
+    edad: Optional[str],
+    caso_nombre: Optional[str]
+) -> List[str]:
+    """Enriquece las preguntas base con detalles de raza, color y edad."""
+    enriquecidas = list(preguntas)
+    # Añadir pregunta de raza si es relevante y no está ya
+    if raza and raza.lower() not in " ".join(enriquecidas).lower():
+        if caso_nombre and "respiratori" in caso_nombre.lower():
+            enriquecidas.append(f"¿Su {especie.lower()} de raza {raza} tiene antecedentes de problemas respiratorios por su conformación facial?")
+        elif caso_nombre and "ingest" in caso_nombre.lower():
+            enriquecidas.append(f"¿{raza} es una raza propensa a comer objetos? ¿Ha ingerido algo similar antes?")
+        else:
+            enriquecidas.append(f"¿{raza} tiene alguna condición genética o predisposición conocida (displasia, alergias, etc.)?")
+    # Añadir pregunta de edad si es cachorro o senior
+    if edad and edad.lower() in ("cachorro", "cachorra", "gatito", "gatita", "bebé", "bebe"):
+        enriquecidas.append(f"¿Al ser un cachorro/gatito tan joven, ha tenido vacunas o desparasitaciones recientes?")
+    elif edad and edad.lower() in ("senior", "viejo", "vieja", "anciano", "anciana"):
+        enriquecidas.append(f"¿Al ser un animal senior, tiene alguna enfermedad crónica diagnosticada (renal, cardíaca, articular)?")
+    # Añadir pregunta de color si es relevante (ej. pieles sensibles, ojos)
+    if color and caso_nombre and "piel" in caso_nombre.lower():
+        enriquecidas.append(f"¿El pelaje {color} ha cambiado de textura o tiene zonas sin pelo?")
+    # Limitar a 4 preguntas máximo para no sobrecargar
+    return enriquecidas[:4]
+
+
+def _triaje_fallback_bd(
+    texto: str,
+    raza: Optional[str] = None,
+    color: Optional[str] = None,
+    edad: Optional[str] = None
+) -> Dict[str, Any]:
+    """Motor de triaje local basado en la BD de preguntas por especie y similitud, enriquecido con raza/color/edad."""
     texto_norm = _normalizar_texto(texto)
     especie = _detectar_especie(texto)
     especie_db = _mapear_especie_db(especie)
 
+    # Detectar raza/color/edad del texto si no se pasaron explícitamente
+    if not raza:
+        raza = _detectar_raza(texto)
+    if not color:
+        color = _detectar_color(texto)
+    if not edad:
+        edad = _detectar_edad(texto)
+
     resultado = _buscar_caso_especie(texto_norm, especie_db)
     if resultado:
         caso, datos_especie, _ = resultado
+        preguntas_base = datos_especie.get("preguntas", [])
+        preguntas_enriquecidas = _enriquecer_preguntas(
+            preguntas_base, especie, raza, color, edad, caso.get("nombre")
+        )
+        motivo = datos_especie.get("motivo", caso.get("nombre", "Consulta veterinaria"))
+        if raza:
+            motivo = f"{motivo} ({raza})"
         return {
             "ui_mode": datos_especie.get("ui_mode", "EMERGENCY_TRIAGE"),
             "urgency_level": datos_especie.get("urgencia", "HIGH"),
             "especie_detectada": especie,
-            "motivo_resumido": datos_especie.get("motivo", caso.get("nombre", "Consulta veterinaria")),
-            "dynamic_questions": datos_especie.get("preguntas", []),
+            "raza_detectada": raza,
+            "color_detectado": color,
+            "edad_detectada": edad,
+            "motivo_resumido": motivo,
+            "dynamic_questions": preguntas_enriquecidas,
             "first_aid_protocol_id": datos_especie.get("protocolo", "GI_VOMITO_AGUDO"),
         }
 
-    return _fallback_por_urgencia(texto_norm, especie)
+    # Fallback por urgencia, también enriquecido
+    fb_result = _fallback_por_urgencia(texto_norm, especie)
+    fb_result["raza_detectada"] = raza
+    fb_result["color_detectado"] = color
+    fb_result["edad_detectada"] = edad
+    if raza:
+        fb_result["motivo_resumido"] = f"{fb_result.get('motivo_resumido', 'Consulta general')} ({raza})"
+    # Enriquecer preguntas del fallback
+    preguntas_fb = fb_result.get("dynamic_questions", [])
+    if preguntas_fb:
+        fb_result["dynamic_questions"] = _enriquecer_preguntas(
+            preguntas_fb, especie, raza, color, edad, None
+        )
+    return fb_result
+
+
+def _fallback_por_urgencia(texto_norm: str, especie: str) -> Dict[str, Any]:
+    """Fallback cuando no hay coincidencia en la BD. Clasifica por urgencia crítica."""
+    palabras_criticas = [
+        "respira", "ahoga", "asfixia", "jadea", "jadeo", "sangr", "sangrado",
+        "convulsión", "convulsion", "inconsciente", "desmayo", "colapso",
+        "trauma", "atropell", "golpe fuerte", "herida abierta"
+    ]
+    es_critica = any(w in texto_norm for w in palabras_criticas)
+    fb = TRIAJE_DB.get("fallback", {})
+    clave = "critica" if es_critica else "no_urgente"
+    # Si hay palabras de urgencia moderada, usar "urgente"
+    palabras_urgentes = [
+        "vomit", "diarre", "dolor", "fiebre", "decaimiento", "decaido",
+        "decaída", "letargo", "letárgico", "no come", "no bebe"
+    ]
+    if not es_critica and any(w in texto_norm for w in palabras_urgentes):
+        clave = "urgente"
+    datos_fb = fb.get(clave, fb.get("no_urgente", {}))
+    preguntas = datos_fb.get("preguntas", [
+        "¿Qué especie y edad tiene su mascota?",
+        "¿Desde cuándo presenta estos síntomas?",
+        "¿Qué duda principal quiere resolver en la consulta?",
+    ])
+    return {
+        "ui_mode": datos_fb.get("ui_mode", "ROUTINE_BOOKING"),
+        "urgency_level": datos_fb.get("urgencia", "LOW"),
+        "especie_detectada": especie,
+        "motivo_resumido": datos_fb.get("motivo", "Consulta general no clasificada"),
+        "dynamic_questions": preguntas,
+        "first_aid_protocol_id": datos_fb.get("protocolo", "PREVENTIVO_RUTINA"),
+    }
 
 
 # Bus de Eventos Clínicos en Tiempo Real (SSE + Polling Delta para Flujo Colaborativo Técnico -> Veterinario)
@@ -4089,6 +4264,18 @@ class ClientIntentExtractionSchema(BaseModel):
         ...,
         description="Especie del paciente detectada: Felino, Canino o Exótico"
     )
+    raza_detectada: Optional[str] = Field(
+        default=None,
+        description="Raza del paciente si se menciona o infiere (Ej: 'French Bulldog', 'Labrador', 'Mestizo', 'Persa')"
+    )
+    color_detectado: Optional[str] = Field(
+        default=None,
+        description="Color o pelaje del paciente si se menciona (Ej: 'blanco', 'negro', 'atigrado')"
+    )
+    edad_detectada: Optional[str] = Field(
+        default=None,
+        description="Edad del paciente si se menciona (Ej: '2 años', '6 meses', 'cachorro', 'senior')"
+    )
     motivo_resumido: str = Field(
         ...,
         description="Resumen conciso y clínico del motivo (Ej: 'Vómito agudo felino')"
@@ -4121,6 +4308,9 @@ class TriageExecuteRequest(BaseModel):
     tutor_nombre: str = Field(..., example="Constanza Pérez")
     paciente_nombre: str = Field(..., example="Luna")
     especie: str = Field(default="Canino", example="Canino")
+    raza: Optional[str] = Field(default=None, example="French Bulldog", description="Raza del paciente (opcional)")
+    color: Optional[str] = Field(default=None, example="blanco", description="Color o pelaje del paciente (opcional)")
+    edad: Optional[str] = Field(default=None, example="2 años", description="Edad aproximada del paciente (opcional)")
     respuestas_triaje: Any = Field(..., description="Dict o list con las respuestas a las 3 preguntas clínicas")
     modalidad: str = Field(default="DOMICILIO", example="DOMICILIO") # TELEMEDICINA o DOMICILIO
     seleccion_horaria: str = Field(..., example="11:00") # 'INMEDIATA', '11:00', 'MANANA_10_13', 'TARDE_15_19'
@@ -4140,6 +4330,9 @@ async def client_intent(
     texto: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     consentimiento_ia: bool = Form(False),
+    raza: Optional[str] = Form(None),
+    color: Optional[str] = Form(None),
+    edad: Optional[str] = Form(None),
     db: Session = Depends(get_db)
 ):
     """
@@ -4229,8 +4422,11 @@ async def client_intent(
             "   - 'MEDIUM': Vómito aislado, diarrea sin sangre, cojera leve/moderada, molestia ocular, decaimiento leve.\n"
             "   - 'LOW': Controles rutinarios, vacunas, preventivo general.\n"
             "3. `especie_detectada`: 'Felino', 'Canino', 'Conejo', 'Cuy' o 'Erizo' según mencione el tutor (asumir Canino si no se especifica).\n"
-            "4. `motivo_resumido`: Frase clínica concisa (ej. 'Vómito agudo felino', 'Vacunación y control anual canino').\n"
-            "5. `dynamic_questions`: EXACTAMENTE 3 preguntas clínicas breves, empáticas y directas adaptadas al caso para recabar datos antes de la atención (ej: '¿Hace cuántas horas comenzó el vómito?', '¿Has notado sangre, decaimiento extremo o intento de vomitar sin éxito?', '¿Comió algún objeto, planta o alimento nuevo?').\n"
+            "3b. `raza_detectada`: Si el tutor menciona la raza (ej. 'French Bulldog', 'Labrador', 'Persa', 'Mestizo'), extráela. Si no se menciona, intenta inferirla del contexto o deja null.\n"
+            "3c. `color_detectado`: Si el tutor menciona el color o pelaje (ej. 'blanco', 'negro', 'atigrado'), extráelo. Si no se menciona, deja null.\n"
+            "3d. `edad_detectada`: Si el tutor menciona la edad (ej. '2 años', '6 meses', 'cachorro', 'senior'), extráela. Si no se menciona, deja null.\n"
+            "4. `motivo_resumido`: Frase clínica concisa (ej. 'Vómito agudo felino', 'Vacunación y control anual canino'). Si se conoce la raza, inclúyela (ej. 'Vómito agudo en French Bulldog').\n"
+            "5. `dynamic_questions`: EXACTAMENTE 3 preguntas clínicas breves, empáticas y directas adaptadas al caso para recabar datos antes de la atención (ej: '¿Hace cuántas horas comenzó el vómito?', '¿Has notado sangre, decaimiento extremo o intento de vomitar sin éxito?', '¿Comió algún objeto, planta o alimento nuevo?'). Si se conoce la raza, personaliza las preguntas (ej. para razas braquicéfalas: '¿Tiene dificultad para respirar o jadea con la boca abierta?'). Si se conoce la edad (cachorro/senior), personaliza (ej. cachorro: '¿Ha tenido vacunas recientes?').\n"
             "6. `first_aid_protocol_id`: DEBE ser estrictamente una de estas 4 claves pre-aprobadas:\n"
             "   - 'GI_VOMITO_AGUDO'\n"
             "   - 'TRAUMA_URGENCIAS'\n"
@@ -4279,7 +4475,7 @@ async def client_intent(
 
     # Fallback Determinístico Clínico si falla la API o no hay consentimiento de IA
     if not ia_output:
-        ia_output = _triaje_fallback_bd(consulta_texto)
+        ia_output = _triaje_fallback_bd(consulta_texto, raza=raza, color=color, edad=edad)
 
     # Asegurar que el protocolo seleccionado sea válido
     pid = ia_output.get("first_aid_protocol_id", "PREVENTIVO_RUTINA")
@@ -4294,6 +4490,9 @@ async def client_intent(
         "ui_mode": ia_output.get("ui_mode", "ROUTINE_BOOKING"),
         "urgency_level": urgency_level,
         "especie_detectada": ia_output.get("especie_detectada", "Canino"),
+        "raza_detectada": ia_output.get("raza_detectada"),
+        "color_detectado": ia_output.get("color_detectado"),
+        "edad_detectada": ia_output.get("edad_detectada"),
         "motivo_resumido": ia_output.get("motivo_resumido", "Consulta veterinaria CoVet"),
         "dynamic_questions": ia_output.get("dynamic_questions", [
             "¿Hace cuántas horas comenzaron los síntomas?",
@@ -4365,12 +4564,15 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
                 tutor_id=tutor.id,
                 nombre=clean_pet_name,
                 especie=req.especie,
-                raza="Mestizo",
+                raza=req.raza.strip() if req.raza else "Mestizo",
                 peso_kg=0.0
             )
             db.add(paciente)
             db.commit()
             db.refresh(paciente)
+        elif req.raza and paciente.raza in ("Mestizo", None, ""):
+            paciente.raza = req.raza.strip()
+            db.commit()
 
         fiches = db.query(MedicalFicheDB).filter(
             MedicalFicheDB.clinica_slug == target_slug,
@@ -4413,7 +4615,7 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             tutor_id=tutor.id,
             nombre=clean_pet_name,
             especie=req.especie,
-            raza="Mestizo",
+            raza=req.raza.strip() if req.raza else "Mestizo",
             peso_kg=0.0
         )
         db.add(paciente)
@@ -4471,6 +4673,9 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
             "motivo": req.motivo_resumido,
             "respuestas": req.respuestas_triaje,
             "especie": req.especie,
+            "raza": req.raza,
+            "color": req.color,
+            "edad": req.edad,
             "protocolo_id": req.first_aid_protocol_id
         },
         protocolo_id=req.first_aid_protocol_id,
