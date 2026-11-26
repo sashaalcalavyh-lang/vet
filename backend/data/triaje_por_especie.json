@@ -1,0 +1,833 @@
+{
+  "version": "1.0",
+  "especies": ["canino", "felino", "erizo", "hamster", "cuy"],
+  "casos": [
+    {
+      "id": "ingestion_cuerpo_extraño",
+      "nombre": "Ingestión de cuerpo extraño",
+      "palabras_clave": [
+        "hilo", "cuerda", "cable", "objeto", "juguete", "calcetín", "calcetin",
+        "goma", "plástico", "plastico", "aguja", "alfiler", "tira", "listón",
+        "liston", "se trago", "se tragó", "tragó", "se comió", "comió", "ingerió",
+        "ingerí", "cuerpo extraño", "algo no es", "tragar"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Sospecha de ingestión de cuerpo extraño canino",
+          "preguntas": [
+            "¿Qué exactamente ingirió o se comió su perro y hace cuánto tiempo ocurrió?",
+            "¿Está vomitando, tiene decaimiento, dolor abdominal o no puede hacer sus necesidades normalmente?",
+            "¿Puede comer y beber normalmente o tiene dificultad para tragar o babea en exceso?"
+          ],
+          "recomendacion_urgente": "Lleve a su perro a la clínica de inmediato. La ingestión de cuerpos extraños puede causar obstrucción intestinal."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Sospecha de ingestión de cuerpo extraño felino",
+          "preguntas": [
+            "¿Qué exactamente ingirió o se comió su gato y hace cuánto tiempo ocurrió?",
+            "¿Está vomitando, tiene decaimiento, no quiere comer o hace esfuerzos en la arenera sin resultado?",
+            "¿Babea, tiene dificultad para tragar o se lame la boca repetidamente?"
+          ],
+          "recomendacion_urgente": "Lleve a su gato a la clínica de inmediato. Los gatos son propensos a obstrucciones lineales por hilos y cuerdas."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Sospecha de ingestión de cuerpo extraño erizo",
+          "preguntas": [
+            "¿Qué objeto o material ingirió su erizo y hace cuánto tiempo?",
+            "¿Está letárgico, se enrolla sin moverse, no come o no defeca?",
+            "¿Tiene el abdomen inflamado o sensible al tacto?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica de inmediato. Los erizos pueden obstruirse con objetos pequeños o fibras."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Sospecha de ingestión de cuerpo extraño hámster",
+          "preguntas": [
+            "¿Qué objeto o material ingirió su hámster y hace cuánto tiempo?",
+            "¿Está quieto, no come, no bebe o no mueve las mejillas normalmente?",
+            "¿Tiene el abdomen inflamado o presenta heces anormales?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato. Los roedores obstruidos pueden deteriorarse muy rápido."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Sospecha de ingestión de cuerpo extraño cuy",
+          "preguntas": [
+            "¿Qué objeto o material ingirió su cuy y hace cuánto tiempo?",
+            "¿Está quieto, no come, no hace popo o tiene el abdomen inflamado?",
+            "¿Tiene dificultad para respirar o se queja al tocarle la panza?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato. Los cuyes necesitan comer constantemente; una obstrucción es grave."
+        }
+      }
+    },
+    {
+      "id": "vomito_diarrea",
+      "nombre": "Vómito y / o diarrea",
+      "palabras_clave": [
+        "vomito", "vómito", "vomitar", "diarrea", "heces liquidas", "heces líquidas",
+        "guata", "panza", "estómago", "estomago", "nausea", "náusea", "arca",
+        "arcadas", "regurgita", "fluido", "amarillo", "blanco", "espuma"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Trastorno gastroentérico agudo canino",
+          "preguntas": [
+            "¿Hace cuántas horas comenzó el vómito y cuántas veces ha vomitado?",
+            "¿Ha notado sangre, decaimiento extremo o intento de vomitar sin éxito?",
+            "¿Hay posibilidad de que haya ingerido algún objeto, medicamento o planta tóxica?"
+          ],
+          "recomendacion_urgente": "Si vomita más de 3 veces o hay sangre, acuda a la clínica hoy mismo."
+        },
+        "felino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Trastorno gastroentérico agudo felino",
+          "preguntas": [
+            "¿Hace cuánto tiempo vomitó su gato y cuántas veces lo ha hecho hoy?",
+            "¿Ha notado sangre, baba excesiva o que no pueda retener agua?",
+            "¿Ha comido algo nuevo, planta o objeto pequeño recientemente?"
+          ],
+          "recomendacion_urgente": "Si vomita repetidamente o no retiene agua, acuda a la clínica hoy mismo."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Trastorno gastroentérico agudo erizo",
+          "preguntas": [
+            "¿Hace cuánto tiempo comenzó el vómito o las heces anormales en su erizo?",
+            "¿Está letárgico, no come o tiene el abdomen hinchado?",
+            "¿Ha ingerido algo inusual o tiene acceso a plantas o productos de limpieza?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica hoy mismo; se deshidratan muy rápido."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Trastorno gastroentérico agudo hámster",
+          "preguntas": [
+            "¿Hace cuánto tiempo presenta heces blandas o mojadas su hámster?",
+            "¿Está quieto, no mueve las mejillas o no come su comida habitual?",
+            "¿Ha comido algo nuevo o tiene acceso a productos de limpieza?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica hoy mismo; los roedores se deshidratan rápido."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Trastorno gastroentérico agudo cuy",
+          "preguntas": [
+            "¿Hace cuánto tiempo tiene heces blandas o dejó de hacer popo su cuy?",
+            "¿Está quieto, no come heno o tiene la panza inflamada?",
+            "¿Ha comido algo nuevo o tiene acceso a plantas tóxicas?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica hoy mismo; si deja de comer puede entrar en estado crítico en horas."
+        }
+      }
+    },
+    {
+      "id": "trauma_herida",
+      "nombre": "Trauma, golpe o herida",
+      "palabras_clave": [
+        "atropell", "golpe", "caída", "caida", "herida", "sangr", "fractur",
+        "piso", "atropellado", "golpeado", "corte", "mordedura", "mordida",
+        "cojea", "cojear", "extremidad", "pata", "sangrado", "abierto"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Traumatismo o herida de urgencia canino",
+          "preguntas": [
+            "¿Hay alguna herida con sangrado activo que no se detenga?",
+            "¿Puede apoyar sus 4 extremidades o llora intensamente al moverse?",
+            "¿Ha perdido el conocimiento, vomitado o se encuentra desorientado?"
+          ],
+          "recomendacion_urgente": "Lleve a su perro a la clínica de inmediato. El sangrado activo o la imposibilidad de caminar son emergencias."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Traumatismo o herida de urgencia felino",
+          "preguntas": [
+            "¿Hay alguna herida con sangrado que no se detenga?",
+            "¿Se mueve con normalidad o llora al caminar / saltar?",
+            "¿Está ocultándose, jadeando con la boca abierta o tiene encías pálidas?"
+          ],
+          "recomendacion_urgente": "Lleve a su gato a la clínica de inmediato. Los gatos ocultan el dolor; cualquier herida abierta es prioritaria."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Traumatismo o herida de urgencia erizo",
+          "preguntas": [
+            "¿Tiene una herida visible o sangrado que no se detenga?",
+            "¿Está enrollado sin moverse o no quiere caminar?",
+            "¿Ha caído desde una altura o lo mordió otro animal?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica de inmediato."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Traumatismo o herida de urgencia hámster",
+          "preguntas": [
+            "¿Tiene una herida visible o sangrado?",
+            "¿Está quieto, no camina o no mueve sus patitas normalmente?",
+            "¿Se cayó de una jaula o estante?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Traumatismo o herida de urgencia cuy",
+          "preguntas": [
+            "¿Tiene una herida visible o sangrado?",
+            "¿Está quieto, no camina o no come?",
+            "¿Se cayó o lo pisaron?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato."
+        }
+      }
+    },
+    {
+      "id": "dificultad_respiratoria",
+      "nombre": "Dificultad respiratoria",
+      "palabras_clave": [
+        "respira", "respiracion", "respiración", "ahoga", "ahogar", "asfixia",
+        "jadea", "jadeo", "pecho", "tos", "tosse", "estornuda", "estornudo",
+        "respira rapido", "respira rápido", "boca abierta", "lengua azul",
+        "encías pálidas", "encías moradas", "silbido"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "RESPIRATORIO_CRITICO",
+          "motivo": "Dificultad respiratoria aguda canino",
+          "preguntas": [
+            "¿Hace cuánto tiempo comenzó con dificultad o ruido al respirar?",
+            "¿Notas su lengua o encías de color azulado, morado o pálido?",
+            "¿Está respirando con la boca abierta o con el cuello muy estirado?"
+          ],
+          "recomendacion_urgente": "Lleve a su perro a la clínica de inmediato. La dificultad respiratoria es una emergencia vital."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "RESPIRATORIO_CRITICO",
+          "motivo": "Dificultad respiratoria aguda felino",
+          "preguntas": [
+            "¿Hace cuánto tiempo respira con dificultad o jadea con la boca abierta?",
+            "¿Tiene la lengua o las encías de color azulado o pálido?",
+            "¿Está ocultándose, inmóvil o hace esfuerzos extremos al respirar?"
+          ],
+          "recomendacion_urgente": "Lleve a su gato a la clínica de inmediato. Los gatos con respiración por la boca están en estado crítico."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "RESPIRATORIO_CRITICO",
+          "motivo": "Dificultad respiratoria aguda erizo",
+          "preguntas": [
+            "¿Hace cuánto tiempo respira con dificultad o hace ruido al respirar?",
+            "¿Está inmóvil, con la boca abierta o tiene las encías pálidas?",
+            "¿Tiene secreciones nasales o estornuda seguido?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica de inmediato."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "RESPIRATORIO_CRITICO",
+          "motivo": "Dificultad respiratoria aguda hámster",
+          "preguntas": [
+            "¿Hace cuánto tiempo respira rápido o con dificultad?",
+            "¿Está quieto, con la boca abierta o tiene secreciones en la nariz?",
+            "¿Hace ruido o silbidos al respirar?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "RESPIRATORIO_CRITICO",
+          "motivo": "Dificultad respiratoria aguda cuy",
+          "preguntas": [
+            "¿Hace cuánto tiempo respira con dificultad o hace ruido al respirar?",
+            "¿Está quieto, no come o tiene secreciones nasales?",
+            "¿Tiene la boca abierta o jadea?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato."
+        }
+      }
+    },
+    {
+      "id": "rutina_vacunas",
+      "nombre": "Control, vacunas y preventivo de rutina",
+      "palabras_clave": [
+        "vacuna", "vacunación", "control", "control sano", "desparasitación",
+        "desparasitar", "rutina", "revisión", "revision", "checkup", "chequeo",
+        "carnet", "carné", "certificado", "salud", "preventivo", "anual"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "LOW",
+          "ui_mode": "ROUTINE_BOOKING",
+          "protocolo": "PREVENTIVO_RUTINA",
+          "motivo": "Consulta preventiva o control de rutina canino",
+          "preguntas": [
+            "¿Cuándo fue la última vez que recibió vacunas o antiparasitarios?",
+            "¿Ha presentado cambios recientes en su apetito, ánimo o consumo de agua?",
+            "¿Cuál es su edad/peso aproximado o qué duda principal quiere resolver en la consulta?"
+          ],
+          "recomendacion_urgente": "Agende su consulta de rutina con su veterinario de confianza."
+        },
+        "felino": {
+          "urgencia": "LOW",
+          "ui_mode": "ROUTINE_BOOKING",
+          "protocolo": "PREVENTIVO_RUTINA",
+          "motivo": "Consulta preventiva o control de rutina felino",
+          "preguntas": [
+            "¿Cuándo fue la última vez que recibió vacunas o antiparasitarios?",
+            "¿Ha presentado cambios recientes en su apetito, ánimo o consumo de agua?",
+            "¿Cuál es su edad o qué duda principal quiere resolver en la consulta?"
+          ],
+          "recomendacion_urgente": "Agende su consulta de rutina con su veterinario de confianza."
+        },
+        "erizo": {
+          "urgencia": "LOW",
+          "ui_mode": "ROUTINE_BOOKING",
+          "protocolo": "PREVENTIVO_RUTINA",
+          "motivo": "Consulta preventiva o control de rutina erizo",
+          "preguntas": [
+            "¿Cuándo fue la última vez que tuvo un control veterinario?",
+            "¿Ha presentado cambios en su apetito, peso o nivel de actividad?",
+            "¿Qué duda principal quiere resolver en la consulta?"
+          ],
+          "recomendacion_urgente": "Agende su consulta de rutina con su veterinario de confianza."
+        },
+        "hamster": {
+          "urgencia": "LOW",
+          "ui_mode": "ROUTINE_BOOKING",
+          "protocolo": "PREVENTIVO_RUTINA",
+          "motivo": "Consulta preventiva o control de rutina hámster",
+          "preguntas": [
+            "¿Cuándo fue la última vez que tuvo un control veterinario?",
+            "¿Ha presentado cambios en su apetito, peso o nivel de actividad?",
+            "¿Qué duda principal quiere resolver en la consulta?"
+          ],
+          "recomendacion_urgente": "Agende su consulta de rutina con su veterinario de confianza."
+        },
+        "cuy": {
+          "urgencia": "LOW",
+          "ui_mode": "ROUTINE_BOOKING",
+          "protocolo": "PREVENTIVO_RUTINA",
+          "motivo": "Consulta preventiva o control de rutina cuy",
+          "preguntas": [
+            "¿Cuándo fue la última vez que tuvo un control veterinario?",
+            "¿Ha presentado cambios en su apetito, peso o deposiciones?",
+            "¿Qué duda principal quiere resolver en la consulta?"
+          ],
+          "recomendacion_urgente": "Agende su consulta de rutina con su veterinario de confianza."
+        }
+      }
+    },
+    {
+      "id": "cambio_apetito_animo",
+      "nombre": "Cambio de apetito, ánimo o decaimiento",
+      "palabras_clave": [
+        "apetito", "no come", "no quiere comer", "animo", "ánimo", "decaimiento",
+        "decayó", "decayó", "letargo", "letárgico", "agua", "no bebe",
+        "consumo de agua", "duerme mucho", "inactivo", "triste", "quejido",
+        "quejidos", "gemido", "gemidos"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Decaimiento o pérdida de apetito canino",
+          "preguntas": [
+            "¿Hace cuántos días que no come o bebe normalmente?",
+            "¿Está más quieto de lo habitual o le cuesta levantarse?",
+            "¿Ha presentado vómitos, diarrea o tos junto con el decaimiento?"
+          ],
+          "recomendacion_urgente": "Si lleva más de 24 horas sin comer o está muy decaído, agende consulta hoy."
+        },
+        "felino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Decaimiento o pérdida de apetito felino",
+          "preguntas": [
+            "¿Hace cuántos días que no come o bebe normalmente?",
+            "¿Está más quieto, se esconde o le cuesta saltar?",
+            "¿Ha presentado vómitos, diarrea o dificultad para respirar?"
+          ],
+          "recomendacion_urgente": "Si lleva más de 24 horas sin comer, agende consulta hoy; los gatos no deben pasar sin comida."
+        },
+        "erizo": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Decaimiento o pérdida de apetito erizo",
+          "preguntas": [
+            "¿Hace cuántos días que no come o bebe normalmente?",
+            "¿Está letárgico, se enrolla sin moverse o pierde peso?",
+            "¿Ha presentado heces anormales o dificultad para caminar?"
+          ],
+          "recomendacion_urgente": "Si lleva más de 24 horas sin comer, agende consulta hoy."
+        },
+        "hamster": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Decaimiento o pérdida de apetito hámster",
+          "preguntas": [
+            "¿Hace cuántos días que no come o bebe normalmente?",
+            "¿Está quieto, no mueve las mejillas o se esconde?",
+            "¿Ha presentado heces anormales o dificultad para respirar?"
+          ],
+          "recomendacion_urgente": "Si lleva más de 24 horas sin comer, agende consulta hoy."
+        },
+        "cuy": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Decaimiento o pérdida de apetito cuy",
+          "preguntas": [
+            "¿Hace cuántos días que no come heno o bebe normalmente?",
+            "¿Está quieto, no hace popo o tiene la panza inflamada?",
+            "¿Ha presentado heces anormales o dificultad para respirar?"
+          ],
+          "recomendacion_urgente": "Si lleva más de 12-24 horas sin comer, agende consulta hoy; los cuyes se deterioran rápido."
+        }
+      }
+    },
+    {
+      "id": "picazon_alergia_piel",
+      "nombre": "Picazón, alergia o problema de piel",
+      "palabras_clave": [
+        "picazón", "picazon", "rasca", "rascado", "rasguña", "alergia", "piel",
+        "piel roja", "comezón", "comezon", "pulgas", "garrapatas", "ácaros",
+        "acaros", "caída de pelo", "caida de pelo", "calva", "herida piel",
+        "lame", "se lame", "muerde", "se muerde", "comezón piel"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Picazón o problema de piel canino",
+          "preguntas": [
+            "¿Desde cuándo se rasca o lame su perro y en qué partes del cuerpo?",
+            "¿Tiene la piel roja, heridas, costras o pérdida de pelo en alguna zona?",
+            "¿Ha notado pulgas, garrapatas o usaba algún producto nuevo recientemente?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para evaluar la piel y descartar alergias o parásitos."
+        },
+        "felino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Picazón o problema de piel felino",
+          "preguntas": [
+            "¿Desde cuándo se lame o rasca su gato y en qué partes?",
+            "¿Tiene la piel roja, heridas o zonas sin pelo?",
+            "¿Ha notado pulgas o usa algún producto nuevo en el gato o en casa?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario; los gatos pueden lastimarse al lamerse excesivamente."
+        },
+        "erizo": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Picazón o problema de piel erizo",
+          "preguntas": [
+            "¿Desde cuándo se rasca su erizo y tiene la piel roja o con costras?",
+            "¿Ha perdido púas o tiene zonas sin púas?",
+            "¿Está en contacto con otros animales o usa algún producto nuevo?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario exótico para evaluar la piel del erizo."
+        },
+        "hamster": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Picazón o problema de piel hámster",
+          "preguntas": [
+            "¿Desde cuándo se rasca su hámster y tiene la piel roja o con costras?",
+            "¿Ha perdido pelo o tiene zonas calvas?",
+            "¿Está en una jaula nueva o usa algún producto nuevo?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para evaluar la piel del hámster."
+        },
+        "cuy": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Picazón o problema de piel cuy",
+          "preguntas": [
+            "¿Desde cuándo se rasca su cuy y tiene la piel roja o con costras?",
+            "¿Ha perdido pelo o tiene zonas sin pelo?",
+            "¿Está en contacto con otros cuyes o usa algún producto nuevo?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para evaluar la piel del cuy."
+        }
+      }
+    },
+    {
+      "id": "ojos_rojos_secrecion",
+      "nombre": "Ojos rojos o secreción ocular",
+      "palabras_clave": [
+        "ojo", "ojos", "rojo", "rojos", "secreción", "secrecion", "lagrimeo",
+        "lagrimea", "llora", "lagaña", "ojo sucio", "conjuntivitis", "parpadea",
+        "parpadeo", "cierra el ojo", "cierra el ojo", "inflamado ojo"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Ojos rojos o secreción ocular canino",
+          "preguntas": [
+            "¿Desde cuándo tiene el ojo rojo o con secreción su perro?",
+            "¿Está en uno o en los dos ojos? ¿Se los rasca o los cierra mucho?",
+            "¿Hay secreción amarilla, verde, blanca o transparente?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para revisar los ojos y descartar conjuntivitis o úlcera."
+        },
+        "felino": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Ojos rojos o secreción ocular felino",
+          "preguntas": [
+            "¿Desde cuándo tiene el ojo rojo o con secreción su gato?",
+            "¿Está en uno o en los dos ojos? ¿Los tiene entrecerrados?",
+            "¿Hay secreción amarilla, verde o transparente? ¿Estornuda también?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario; en gatos puede ser rinotraqueítis o conjuntivitis."
+        },
+        "erizo": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Ojos rojos o secreción ocular erizo",
+          "preguntas": [
+            "¿Desde cuándo tiene el ojo rojo o con secreción su erizo?",
+            "¿Tiene los ojos cerrados o con costras?",
+            "¿Está menos activo o no come bien?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario exótico para revisar los ojos del erizo."
+        },
+        "hamster": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Ojos rojos o secreción ocular hámster",
+          "preguntas": [
+            "¿Desde cuándo tiene el ojo rojo o con secreción su hámster?",
+            "¿Tiene los ojos cerrados o con costras?",
+            "¿Está menos activo o no come bien?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para revisar los ojos del hámster."
+        },
+        "cuy": {
+          "urgencia": "MEDIUM",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Ojos rojos o secreción ocular cuy",
+          "preguntas": [
+            "¿Desde cuándo tiene el ojo rojo o con secreción su cuy?",
+            "¿Tiene los ojos cerrados o con costras?",
+            "¿Está menos activo o no come bien?"
+          ],
+          "recomendacion_urgente": "Agende consulta con su veterinario para revisar los ojos del cuy."
+        }
+      }
+    },
+    {
+      "id": "cojera_patas",
+      "nombre": "Cojera o problema en patas",
+      "palabras_clave": [
+        "cojea", "cojear", "pata", "patas", "pata delantera", "pata trasera",
+        "no apoya", "no camina", "manca", "manco", "lesión pata", "herida pata",
+        "hinchazón pata", "hinchazon pata", "dolor pata", "dolor pata",
+        "cojera", "cojeras", "renguea", "rengueo"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Cojera o problema en patas canino",
+          "preguntas": [
+            "¿Desde cuándo cojea su perro y en qué pata?",
+            "¿Puede apoyar la pata en el suelo o no la toca?",
+            "¿Hubo un golpe, caída o salto antes de empezar a cojear?"
+          ],
+          "recomendacion_urgente": "Lleve a su perro a la clínica si no apoya la pata o hay dolor intenso."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Cojera o problema en patas felino",
+          "preguntas": [
+            "¿Desde cuándo cojea su gato y en qué pata?",
+            "¿Salta o camina con dificultad? ¿Se esconde más de lo normal?",
+            "¿Hubo un golpe, caída o estuvo en una pelea antes?"
+          ],
+          "recomendacion_urgente": "Lleve a su gato a la clínica si no apoya la pata o hay dolor intenso."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Cojera o problema en patas erizo",
+          "preguntas": [
+            "¿Desde cuándo cojea o no camina bien su erizo?",
+            "¿Apoya las patitas o las arrastra?",
+            "¿Hubo una caída o pisotón antes?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica de inmediato si no camina."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Cojera o problema en patas hámster",
+          "preguntas": [
+            "¿Desde cuándo cojea o no camina bien su hámster?",
+            "¿Usa la rueda normalmente o se quedó quieto?",
+            "¿Hubo una caída de la jaula o estante antes?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato si no camina."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Cojera o problema en patas cuy",
+          "preguntas": [
+            "¿Desde cuándo cojea o no camina bien su cuy?",
+            "¿Apoya las patitas o las arrastra?",
+            "¿Hubo una caída o alguien lo pisó antes?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato si no camina."
+        }
+      }
+    },
+    {
+      "id": "intoxicacion_comida_humana",
+      "nombre": "Intoxicación por comida humana o tóxica",
+      "palabras_clave": [
+        "chocolate", "cebolla", "ajo", "uva", "uvas", "aguacate", "palta",
+        "comida humana", "comió chocolate", "comió cebolla", "comió uva",
+        "comió aguacate", "comió palta", "comió algo tóxico", "veneno",
+        "raticida", "planta tóxica", "producto de limpieza", "detergente",
+        "lechuga", "espinaca", "brócoli", "col", "repollo"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Intoxicación por comida humana o tóxica canino",
+          "preguntas": [
+            "¿Qué exactamente comió su perro, cuánto y hace cuánto tiempo?",
+            "¿Está vomitando, tiene diarrea, decaimiento o convulsiones?",
+            "¿Tiene el envase o sabe el nombre del producto que ingirió?"
+          ],
+          "recomendacion_urgente": "Lleve a su perro a la clínica de inmediato. No provoque vómitos sin indicación del veterinario."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Intoxicación por comida humana o tóxica felino",
+          "preguntas": [
+            "¿Qué exactamente comió su gato, cuánto y hace cuánto tiempo?",
+            "¿Está vomitando, tiene diarrea, decaimiento o babea mucho?",
+            "¿Tiene el envase o sabe el nombre del producto que ingirió?"
+          ],
+          "recomendacion_urgente": "Lleve a su gato a la clínica de inmediato. No provoque vómitos sin indicación del veterinario."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Intoxicación por comida humana o tóxica erizo",
+          "preguntas": [
+            "¿Qué exactamente comió su erizo, cuánto y hace cuánto tiempo?",
+            "¿Está quieto, no come o tiene heces anormales?",
+            "¿Tiene el envase o sabe el nombre del producto que ingirió?"
+          ],
+          "recomendacion_urgente": "Lleve a su erizo a la clínica de inmediato."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Intoxicación por comida humana o tóxica hámster",
+          "preguntas": [
+            "¿Qué exactamente comió su hámster, cuánto y hace cuánto tiempo?",
+            "¿Está quieto, no come o tiene heces anormales?",
+            "¿Tiene el envase o sabe el nombre del producto que ingirió?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "GI_VOMITO_AGUDO",
+          "motivo": "Intoxicación por comida humana o tóxica cuy",
+          "preguntas": [
+            "¿Qué exactamente comió su cuy, cuánto y hace cuánto tiempo?",
+            "¿Está quieto, no come o no hace popo?",
+            "¿Tiene el envase o sabe el nombre del producto que ingirió?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato."
+        }
+      }
+    },
+    {
+      "id": "parto_dificultad_parir",
+      "nombre": "Parto o dificultad para parir",
+      "palabras_clave": [
+        "parto", "parir", "cachorro", "cachorros", "gatito", "gatitos",
+        "cría", "crias", "cuyito", "cuyitos", "no puede parir", "dolor parto",
+        "contracciones", "sangrado parto", "parto difícil", "disteria",
+        "distocia", "parición", "nacimiento"
+      ],
+      "especies": {
+        "canino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Parto o dificultad para parir canino",
+          "preguntas": [
+            "¿Cuántos cachorros ha tenido ya y hace cuánto nació el último?",
+            "¿Está teniendo contracciones sin que nazca ningún cachorro?",
+            "¿Hay sangrado abundante o flujo verde/oloroso?"
+          ],
+          "recomendacion_urgente": "Lleve a su perra a la clínica de inmediato; una distocia puede poner en riesgo su vida y la de los cachorros."
+        },
+        "felino": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Parto o dificultad para parir felino",
+          "preguntas": [
+            "¿Cuántos gatitos ha tenido ya y hace cuánto nació el último?",
+            "¿Está teniendo contracciones sin que nazca ningún gatito?",
+            "¿Hay sangrado abundante o flujo verde/oloroso?"
+          ],
+          "recomendacion_urgente": "Lleve a su gata a la clínica de inmediato; una distocia puede poner en riesgo su vida y la de los gatitos."
+        },
+        "erizo": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Parto o dificultad para parir erizo",
+          "preguntas": [
+            "¿Desde cuándo está en parto su erizo y cuántas crías ha tenido?",
+            "¿Está teniendo contracciones sin que nazca ninguna cría?",
+            "¿Hay sangrado o letargo extremo?"
+          ],
+          "recomendacion_urgente": "Lleve a su eriza a la clínica de inmediato."
+        },
+        "hamster": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Parto o dificultad para parir hámster",
+          "preguntas": [
+            "¿Desde cuándo está en parto su hámster y cuántas crías ha tenido?",
+            "¿Está teniendo contracciones sin que nazca ninguna cría?",
+            "¿Hay sangrado o letargo extremo?"
+          ],
+          "recomendacion_urgente": "Lleve a su hámster a la clínica de inmediato."
+        },
+        "cuy": {
+          "urgencia": "HIGH",
+          "ui_mode": "EMERGENCY_TRIAGE",
+          "protocolo": "TRAUMA_URGENCIAS",
+          "motivo": "Parto o dificultad para parir cuy",
+          "preguntas": [
+            "¿Desde cuándo está en parto su cuy y cuántas crías ha tenido?",
+            "¿Está teniendo contracciones sin que nazca ninguna cría?",
+            "¿Hay sangrado o letargo extremo?"
+          ],
+          "recomendacion_urgente": "Lleve a su cuy a la clínica de inmediato."
+        }
+      }
+    }
+  ],
+  "fallback": {
+    "no_urgente": {
+      "ui_mode": "ROUTINE_BOOKING",
+      "urgencia": "LOW",
+      "protocolo": "PREVENTIVO_RUTINA",
+      "motivo": "Consulta general no clasificada",
+      "preguntas": [
+        "¿Qué especie y edad tiene su mascota?",
+        "¿Desde cuándo presenta estos síntomas?",
+        "¿Qué duda principal quiere resolver en la consulta?"
+      ],
+      "recomendacion": "No parece un cuadro urgente. Le recomendamos agendar una consulta con su veterinario para una evaluación presencial."
+    },
+    "urgente": {
+      "ui_mode": "EMERGENCY_TRIAGE",
+      "urgencia": "MEDIUM",
+      "protocolo": "GI_VOMITO_AGUDO",
+      "motivo": "Síntomas no clasificados con posible urgencia",
+      "preguntas": [
+        "¿Qué especie y edad tiene su mascota?",
+        "¿Desde cuándo presenta estos síntomas y son constantes o intermitentes?",
+        "¿Está vomitando, tiene dificultad para respirar o no puede caminar?"
+      ],
+      "recomendacion": "Sus síntomas pueden requerir atención rápida. Le recomendamos telemedicina o agendar una consulta lo antes posible con su clínica veterinaria de confianza."
+    },
+    "critica": {
+      "ui_mode": "EMERGENCY_TRIAGE",
+      "urgencia": "HIGH",
+      "protocolo": "RESPIRATORIO_CRITICO",
+      "motivo": "Síntomas no clasificados de posible riesgo vital",
+      "preguntas": [
+        "¿Qué especie y edad tiene su mascota?",
+        "¿Está respirando con dificultad, con la boca abierta o tiene encías azuladas?",
+        "¿Está inconsciente, convulsionando o tiene sangrado abundante?"
+      ],
+      "recomendacion": "Lleve a su mascota a la clínica veterinaria de inmediato. Si no sabe a dónde acudir, contacte con su clínica habitual para que le indique el centro de urgencias más cercano."
+    }
+  }
+}

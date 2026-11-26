@@ -71,6 +71,116 @@ Base = declarative_base()
 # Límite de audio aceptado (Groq Whisper admite hasta 25 MB por archivo)
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(25 * 1024 * 1024)))
 
+# Base de conocimientos de triaje por especie (fallback local sin costo por TRIAJE_DB_PATH)
+TRIAJE_DB_PATH = os.getenv("TRIAJE_DB_PATH", str(Path(__file__).resolve().parent / "data" / "triaje_por_especie.json"))
+try:
+    with open(TRIAJE_DB_PATH, "r", encoding="utf-8") as _f:
+        TRIAJE_DB = json.load(_f)
+except Exception as _e:
+    logger.warning(f"No se pudo cargar la BD de triaje por especie ({TRIAJE_DB_PATH}): {_e}")
+    TRIAJE_DB = {"casos": [], "fallback": {}}
+
+
+def _normalizar_texto(texto: str) -> str:
+    return "".join(c for c in texto.lower() if c.isalnum() or c.isspace())
+
+
+def _detectar_especie(texto: str) -> Optional[str]:
+    tl = texto.lower()
+    if any(w in tl for w in ["conej", "bunny", "gazap"]):
+        return "Conejo"
+    if any(w in tl for w in ["cuy", "cuyo", "cobay", "cuye"]):
+        return "Cuy"
+    if any(w in tl for w in ["eriz"]):
+        return "Erizo"
+    if any(w in tl for w in ["hamster", "hámster"]):
+        return "Hamster"
+    if any(w in tl for w in ["gato", "gata", "gatito", "felin", "michi"]):
+        return "Felino"
+    return "Canino"
+
+
+def _mapear_especie_db(especie: str) -> str:
+    mapeo = {
+        "Canino": "canino",
+        "Felino": "felino",
+        "Erizo": "erizo",
+        "Hamster": "hamster",
+        "Cuy": "cuy",
+    }
+    return mapeo.get(especie, especie.lower())
+
+
+def _score_palabras(texto_norm: str, palabras_clave: List[str]) -> int:
+    return sum(1 for p in palabras_clave if p in texto_norm)
+
+
+def _buscar_caso_especie(texto_norm: str, especie_db: str) -> Optional[Tuple[Dict[str, Any], Dict[str, Any], int]]:
+    """Devuelve (caso, datos_especie, score) del mejor caso para la especie dada."""
+    mejores: List[Tuple[int, Dict[str, Any], Dict[str, Any]]] = []
+    for caso in TRIAJE_DB.get("casos", []):
+        especies_caso = caso.get("especies", {})
+        if especie_db not in especies_caso:
+            continue
+        score = _score_palabras(texto_norm, caso.get("palabras_clave", []))
+        if score > 0:
+            mejores.append((score, caso, especies_caso[especie_db]))
+    if not mejores:
+        return None
+    mejores.sort(key=lambda x: x[0], reverse=True)
+    score, caso, datos = mejores[0]
+    return caso, datos, score
+
+
+def _fallback_por_urgencia(texto_norm: str, especie: str) -> Dict[str, Any]:
+    """Fallback cuando no hay coincidencia en la BD. Clasifica por urgencia crítica."""
+    palabras_criticas = [
+        "respira", "ahoga", "asfixia", "jadea", "jadeo", "sangr", "sangrado",
+        "convulsión", "convulsion", "inconsciente", "desmayo", "colapso",
+        "trauma", "atropell", "golpe fuerte", "herida abierta"
+    ]
+    es_critica = any(w in texto_norm for w in palabras_criticas)
+    fb = TRIAJE_DB.get("fallback", {})
+    clave = "critica" if es_critica else "no_urgente"
+    datos_fb = fb.get(clave, fb.get("no_urgente", {}))
+    especie_db = _mapear_especie_db(especie)
+    # Intentar tomar preguntas de la especie si el fallback las tiene por especie; si no, usar las del fallback global
+    preguntas = datos_fb.get("preguntas", [
+        "¿Qué especie y edad tiene su mascota?",
+        "¿Desde cuándo presenta estos síntomas?",
+        "¿Qué duda principal quiere resolver en la consulta?",
+    ])
+    return {
+        "ui_mode": datos_fb.get("ui_mode", "ROUTINE_BOOKING"),
+        "urgency_level": datos_fb.get("urgencia", "LOW"),
+        "especie_detectada": especie,
+        "motivo_resumido": datos_fb.get("motivo", "Consulta general no clasificada"),
+        "dynamic_questions": preguntas,
+        "first_aid_protocol_id": datos_fb.get("protocolo", "PREVENTIVO_RUTINA"),
+    }
+
+
+def _triaje_fallback_bd(texto: str) -> Dict[str, Any]:
+    """Motor de triaje local basado en la BD de preguntas por especie y similitud."""
+    texto_norm = _normalizar_texto(texto)
+    especie = _detectar_especie(texto)
+    especie_db = _mapear_especie_db(especie)
+
+    resultado = _buscar_caso_especie(texto_norm, especie_db)
+    if resultado:
+        caso, datos_especie, _ = resultado
+        return {
+            "ui_mode": datos_especie.get("ui_mode", "EMERGENCY_TRIAGE"),
+            "urgency_level": datos_especie.get("urgencia", "HIGH"),
+            "especie_detectada": especie,
+            "motivo_resumido": datos_especie.get("motivo", caso.get("nombre", "Consulta veterinaria")),
+            "dynamic_questions": datos_especie.get("preguntas", []),
+            "first_aid_protocol_id": datos_especie.get("protocolo", "GI_VOMITO_AGUDO"),
+        }
+
+    return _fallback_por_urgencia(texto_norm, especie)
+
+
 # Bus de Eventos Clínicos en Tiempo Real (SSE + Polling Delta para Flujo Colaborativo Técnico -> Veterinario)
 _events_lock = threading.Lock()
 _events_seq = 0
@@ -4169,76 +4279,7 @@ async def client_intent(
 
     # Fallback Determinístico Clínico si falla la API o no hay consentimiento de IA
     if not ia_output:
-        texto_l = consulta_texto.lower()
-        if any(w in texto_l for w in ["respira", "ahog", "asfix", "jade", "pecho"]):
-            protocol_id = "RESPIRATORIO_CRITICO"
-            urgency = "HIGH"
-            ui_mode = "EMERGENCY_TRIAGE"
-            motivo = "Dificultad respiratoria aguda"
-            questions = [
-                "¿Hace cuánto tiempo comenzó con dificultad o ruido al respirar?",
-                "¿Notas su lengua o encías de color azulado, morado o pálido?",
-                "¿Está respirando con la boca abierta o con el cuello muy estirado?"
-            ]
-        elif any(w in texto_l for w in ["atropell", "golpe", "caid", "sangr", "herid", "fractur", "piso"]):
-            protocol_id = "TRAUMA_URGENCIAS"
-            urgency = "HIGH"
-            ui_mode = "EMERGENCY_TRIAGE"
-            motivo = "Traumatismo o herida de urgencia"
-            questions = [
-                "¿Hay alguna herida con sangrado activo que no se detenga?",
-                "¿Puede apoyar sus 4 extremidades o llora intensamente al moverse?",
-                "¿Ha perdido el conocimiento o se encuentra desorientado?"
-            ]
-        elif any(w in texto_l for w in ["hilo", "cord", "cordón", "objeto", "cosa", "trag", "tragó", "se tragó", "se comió", "comió", "cuerpo extraño", "calcetín", "juguete", "goma", "plástico", "plastico", "aguja", "alfiler", "tira", "cuerda", "hilo dental", "listón", "ingerí", "ingerió"]):
-            protocol_id = "GI_VOMITO_AGUDO"
-            urgency = "HIGH"
-            ui_mode = "EMERGENCY_TRIAGE"
-            motivo = "Sospecha de ingestión de cuerpo extraño"
-            questions = [
-                "¿Qué exactamente ingirió o se comió su mascota y hace cuánto tiempo ocurrió?",
-                "¿Está vomitando, tiene decaimiento, dolor abdominal o no puede hacer sus necesidades normalmente?",
-                "¿Puede comer y beber normalmente o tiene dificultad para tragar o babea en exceso?"
-            ]
-        elif any(w in texto_l for w in ["vomit", "diarre", "veneno", "guata", "comio", "planta", "nause"]):
-            protocol_id = "GI_VOMITO_AGUDO"
-            urgency = "HIGH" if any(w in texto_l for w in ["veneno", "raticida", "sangre", "mucho"]) else "MEDIUM"
-            ui_mode = "EMERGENCY_TRIAGE"
-            motivo = "Trastorno gastroentérico agudo"
-            questions = [
-                "¿Hace cuántas horas comenzó el vómito y cuántas veces ha vomitado?",
-                "¿Has notado decaimiento extremo, sangre o intento de vomitar sin éxito?",
-                "¿Hay posibilidad de que haya ingerido algún objeto, medicamento o planta tóxica?"
-            ]
-        else:
-            protocol_id = "PREVENTIVO_RUTINA"
-            urgency = "LOW"
-            ui_mode = "ROUTINE_BOOKING"
-            motivo = "Consulta preventiva o control de rutina"
-            questions = [
-                "¿Cuándo fue la última vez que recibió vacunas o antiparasitarios?",
-                "¿Ha presentado cambios recientes en su apetito, ánimo o consumo de agua?",
-                "¿Cuál es su edad/peso aproximado o qué duda principal quieres resolver en la consulta?"
-            ]
-
-        if any(w in texto_l for w in ["conej", "bunny", "gazap"]):
-            especie = "Conejo"
-        elif any(w in texto_l for w in ["cuy", "cuyo", "cobay", "cuye"]):
-            especie = "Cuy"
-        elif any(w in texto_l for w in ["eriz"]):
-            especie = "Erizo"
-        elif any(w in texto_l for w in ["gato", "gata", "gatito", "felin", "michi"]):
-            especie = "Felino"
-        else:
-            especie = "Canino"
-        ia_output = {
-            "ui_mode": ui_mode,
-            "urgency_level": urgency,
-            "especie_detectada": especie,
-            "motivo_resumido": motivo,
-            "dynamic_questions": questions,
-            "first_aid_protocol_id": protocol_id
-        }
+        ia_output = _triaje_fallback_bd(consulta_texto)
 
     # Asegurar que el protocolo seleccionado sea válido
     pid = ia_output.get("first_aid_protocol_id", "PREVENTIVO_RUTINA")
