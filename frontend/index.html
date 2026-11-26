@@ -58,23 +58,11 @@
     <div class="boot-sub">Atención veterinaria protegida · Ley N° 21.719</div>
   </div>
   <div class="app-wrapper">
-    <!-- Barra Superior de Control: Switch Triple de Entrada + Selector de Tema -->
+    <!-- Barra Superior de Control: Acceso Discreto Médico + Selector de Tema -->
     <header class="top-control-bar">
-      <div class="mode-switch-pill" role="tablist">
-        <button class="mode-btn active" id="btn-mode-client" data-mode="client" role="tab" aria-selected="true"
-          title="Micro-App de Intención para Tutores">
-          <span class="mode-icon">🐾</span>
-          <span class="mode-text">Vista Tutor</span>
-        </button>
-        <button class="mode-btn" id="btn-mode-vet" data-mode="vet" role="tab" aria-selected="false"
-          title="Panel Clínico Médico Veterinario">
-          <span class="mode-icon">🩺</span>
-          <span class="mode-text">Modo Veterinario</span>
-        </button>
-        <button class="mode-btn mode-btn-admin" id="btn-mode-admin" data-mode="admin" role="tab" aria-selected="false"
-          title="Panel Ejecutivo SuperAdmin Sasha">
-          <span class="mode-icon">⚡</span>
-          <span class="mode-text">Sasha Admin</span>
+      <div class="top-bar-left">
+        <button class="btn-access-vet" id="btn-access-vet" title="Portal Clínico — Acceso Médico (Dra. Daniela Alcázar)">
+          <span class="mode-icon">🩺</span> Acceso Médico
         </button>
       </div>
 
@@ -529,7 +517,7 @@
         </div>
 
         <div class="confirmed-bottom-actions">
-          <button class="btn-switch-vet-demo" id="btn-switch-vet-demo">
+          <button class="btn-switch-vet-demo hidden" id="btn-switch-vet-demo">
             <span>🩺</span> Ver cómo aparece esta cita en el Modo Veterinario
           </button>
           <button class="btn-new-triage" id="btn-new-triage">
@@ -2116,13 +2104,6 @@
                     <small>Directo en el chat sin links</small>
                   </div>
                 </button>
-                <button type="button" class="zf-method-card" data-zf-target="sub" data-zf-method="CARD_INLINE">
-                  <span class="zf-method-icon">💳</span>
-                  <div class="zf-method-copy">
-                    <strong>Tarjeta Directa</strong>
-                    <small>Débito / Crédito aquí mismo</small>
-                  </div>
-                </button>
                 <button type="button" class="zf-method-card" data-zf-target="sub" data-zf-method="MERCADOPAGO_ONECLICK">
                   <span class="zf-method-icon">🤝</span>
                   <div class="zf-method-copy">
@@ -2130,13 +2111,6 @@
                     <small>Suscripción automática PAC</small>
                   </div>
                 </button>
-              </div>
-              <div class="zf-inline-card-drawer hidden" id="zf-inline-card-sub">
-                <div class="zf-card-inputs-row">
-                  <input type="text" class="clinical-input font-mono zf-input-num" placeholder="4532 •••• •••• 8890" maxlength="19" aria-label="Número de tarjeta">
-                  <input type="text" class="clinical-input font-mono zf-input-exp" placeholder="MM/AA" maxlength="5" aria-label="Vencimiento">
-                  <input type="password" class="clinical-input font-mono zf-input-cvv" placeholder="CVV" maxlength="4" aria-label="CVV">
-                </div>
               </div>
             </div>
 

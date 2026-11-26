@@ -218,6 +218,7 @@ async function retryUploadOfflineAudios() {
 const btnModeClient = document.getElementById('btn-mode-client');
 const btnModeVet = document.getElementById('btn-mode-vet');
 const btnModeAdmin = document.getElementById('btn-mode-admin');
+const btnAccessVet = document.getElementById('btn-access-vet');
 
 const viewClient = document.getElementById('view-client');
 const viewVet = document.getElementById('view-vet');
@@ -424,11 +425,15 @@ setTimeout(dismissBootSplash, 1100);
 // Selector de Modo Principal (Cliente vs Veterinario vs SuperAdmin Sasha)
 function switchMainMode(mode) {
   if (mode === 'client') {
-    // 1. UI Switch Buttons (ocultar botón Admin al tutor si no hay sesión Admin activa)
-    btnModeClient.classList.add('active');
-    btnModeClient.setAttribute('aria-selected', 'true');
-    btnModeVet.classList.remove('active');
-    btnModeVet.setAttribute('aria-selected', 'false');
+    // 1. Botones de modo (ocultar botón Admin al tutor si no hay sesión Admin activa)
+    if (btnModeClient) {
+      btnModeClient.classList.add('active');
+      btnModeClient.setAttribute('aria-selected', 'true');
+    }
+    if (btnModeVet) {
+      btnModeVet.classList.remove('active');
+      btnModeVet.setAttribute('aria-selected', 'false');
+    }
     if (btnModeAdmin) {
       btnModeAdmin.classList.remove('active');
       btnModeAdmin.setAttribute('aria-selected', 'false');
@@ -515,10 +520,14 @@ function switchMainMode(mode) {
 }
 
 function activateVetView() {
-  btnModeVet.classList.add('active');
-  btnModeVet.setAttribute('aria-selected', 'true');
-  btnModeClient.classList.remove('active');
-  btnModeClient.setAttribute('aria-selected', 'false');
+  if (btnModeVet) {
+    btnModeVet.classList.add('active');
+    btnModeVet.setAttribute('aria-selected', 'true');
+  }
+  if (btnModeClient) {
+    btnModeClient.classList.remove('active');
+    btnModeClient.setAttribute('aria-selected', 'false');
+  }
   if (btnModeAdmin) {
     btnModeAdmin.classList.remove('active');
     btnModeAdmin.setAttribute('aria-selected', 'false');
@@ -564,9 +573,10 @@ function activateVetView() {
   }
 }
 
-btnModeClient.addEventListener('click', () => switchMainMode('client'));
-btnModeVet.addEventListener('click', () => switchMainMode('vet'));
+if (btnModeClient) btnModeClient.addEventListener('click', () => switchMainMode('client'));
+if (btnModeVet) btnModeVet.addEventListener('click', () => switchMainMode('vet'));
 if (btnModeAdmin) btnModeAdmin.addEventListener('click', () => switchMainMode('admin'));
+if (btnAccessVet) btnAccessVet.addEventListener('click', () => switchMainMode('vet'));
 
 // Eventos de Modal de Privacidad Ley 21.719
 if (btnOpenPrivacyModal) {
@@ -653,6 +663,13 @@ const protocolAlertsList = document.getElementById('protocol-alerts-list');
 const protocolTutorMessage = document.getElementById('protocol-tutor-message');
 const btnSwitchVetDemo = document.getElementById('btn-switch-vet-demo');
 const btnNewTriage = document.getElementById('btn-new-triage');
+
+// Estado 5: el botón demo al Modo Veterinario solo se muestra si la URL trae ?demo=1
+if (btnSwitchVetDemo) {
+  if (new URLSearchParams(window.location.search).get('demo') === '1') {
+    btnSwitchVetDemo.classList.remove('hidden');
+  }
+}
 
 // Web Speech API para el Micrófono del Cliente
 if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
@@ -4650,8 +4667,6 @@ document.querySelectorAll('.zf-method-card').forEach(btn => {
     if (target === 'sub') {
       const hiddenInput = document.getElementById('sub-metodo-pago');
       if (hiddenInput) hiddenInput.value = method;
-      const drawerSub = document.getElementById('zf-inline-card-sub');
-      if (drawerSub) drawerSub.classList.toggle('hidden', method !== 'CARD_INLINE');
     } else if (target === 'hold') {
       if (method === 'MERCADOPAGO' && externalPayLinkWrap && externalPayLinkWrap.classList.contains('hidden')) {
         showToast('Esta clínica opera con Transferencia Directa ($0 comisión) o WhatsApp.', 'info');
