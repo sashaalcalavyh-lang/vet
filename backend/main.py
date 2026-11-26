@@ -4190,6 +4190,16 @@ async def client_intent(
                 "¿Puede apoyar sus 4 extremidades o llora intensamente al moverse?",
                 "¿Ha perdido el conocimiento o se encuentra desorientado?"
             ]
+        elif any(w in texto_l for w in ["hilo", "cord", "cordón", "objeto", "cosa", "trag", "tragó", "se tragó", "se comió", "comió", "cuerpo extraño", "calcetín", "juguete", "goma", "plástico", "plastico", "aguja", "alfiler", "tira", "cuerda", "hilo dental", "listón", "ingerí", "ingerió"]):
+            protocol_id = "GI_VOMITO_AGUDO"
+            urgency = "HIGH"
+            ui_mode = "EMERGENCY_TRIAGE"
+            motivo = "Sospecha de ingestión de cuerpo extraño"
+            questions = [
+                "¿Qué exactamente ingirió o se comió su mascota y hace cuánto tiempo ocurrió?",
+                "¿Está vomitando, tiene decaimiento, dolor abdominal o no puede hacer sus necesidades normalmente?",
+                "¿Puede comer y beber normalmente o tiene dificultad para tragar o babea en exceso?"
+            ]
         elif any(w in texto_l for w in ["vomit", "diarre", "veneno", "guata", "comio", "planta", "nause"]):
             protocol_id = "GI_VOMITO_AGUDO"
             urgency = "HIGH" if any(w in texto_l for w in ["veneno", "raticida", "sangre", "mucho"]) else "MEDIUM"
