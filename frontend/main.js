@@ -816,7 +816,7 @@ function updateTriageSpeciesBadge(speciesVal) {
     ? '🐱'
     : spLower.includes('conej')
     ? '🐰'
-    : spLower.includes('cuy') || spLower.includes('cobay')
+    : spLower.includes('cuy') || spLower.includes('cobay') || spLower.includes('hamster') || spLower.includes('hámster')
     ? '🐹'
     : spLower.includes('eriz')
     ? '🦔'
@@ -4070,11 +4070,11 @@ async function initWhiteLabelBranding() {
     const headerBrandSub = document.getElementById('client-header-brand-sub');
     if (headerBrandSub) {
       if (data.registro_profesional) {
-        headerBrandSub.textContent = `Atención a Domicilio & Telemedicina · ${data.registro_profesional} · Ley N° 21.719`;
+        headerBrandSub.textContent = `Canino, Cuy, Erizo, Felino, Hámster · ${data.registro_profesional} · Ley N° 21.719`;
       } else if (data.mensaje_bienvenida && !data.slug.includes('daniela')) {
         headerBrandSub.textContent = data.mensaje_bienvenida;
       } else {
-        headerBrandSub.textContent = 'Atención a Domicilio & Telemedicina · Ley N° 21.719';
+        headerBrandSub.textContent = 'Canino, Cuy, Erizo, Felino, Hámster. Ley N° 21.719';
       }
     }
 

@@ -5887,6 +5887,33 @@ button.step-pill {
   color: #f8fafc;
 }
 
+/* Cursor personalizado: Patito Veterinario con estetoscopio rosa en Vista Tutor */
+body:has(#view-client.active),
+body:has(#view-client.active) .app-wrapper {
+  cursor: url('/pato-cursor.png') 10 4, auto;
+}
+
+body:has(#view-client.active) button,
+body:has(#view-client.active) a,
+body:has(#view-client.active) select,
+body:has(#view-client.active) label,
+body:has(#view-client.active) [role="button"],
+body:has(#view-client.active) .intent-chip,
+body:has(#view-client.active) .modality-card,
+body:has(#view-client.active) .slot-pill,
+body:has(#view-client.active) .btn-covet-mic,
+body:has(#view-client.active) .btn-client-send {
+  cursor: url('/pato-cursor.png') 10 4, pointer;
+}
+
+body:has(#view-client.active) input[type="text"],
+body:has(#view-client.active) input[type="email"],
+body:has(#view-client.active) input[type="tel"],
+body:has(#view-client.active) input[type="number"],
+body:has(#view-client.active) textarea {
+  cursor: url('/pato-cursor.png') 10 4, text;
+}
+
 
 
 
