@@ -12,3 +12,4 @@ data/*.db
 *.enc
 *.key
 backups_offsite/
+.ui-feedback.json
