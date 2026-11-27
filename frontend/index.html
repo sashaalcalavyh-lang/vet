@@ -338,15 +338,15 @@
             <div class="privacy-consent-title">⚖️ Consentimiento y Derechos del Titular (Ley 21.719)</div>
 
             <label class="privacy-checkbox-label" for="client-consent-ley21719">
-              <input type="checkbox" id="client-consent-ley21719" required checked class="privacy-checkbox">
+              <input type="checkbox" id="client-consent-ley21719" required class="privacy-checkbox">
               <span class="privacy-consent-text">
-                <strong>(Obligatorio)</strong> Acepto el tratamiento de mis datos de contacto para la gestión médica,
+                <strong>(Obligatorio)</strong> Acepto los términos, política de privacidad y el tratamiento de mis datos de contacto para la gestión médica,
                 reserva y atención clínica veterinaria de mi mascota (Base legal: relación contractual).
               </span>
             </label>
 
             <label class="privacy-checkbox-label" for="client-consent-whatsapp">
-              <input type="checkbox" id="client-consent-whatsapp" checked class="privacy-checkbox">
+              <input type="checkbox" id="client-consent-whatsapp" class="privacy-checkbox">
               <span class="privacy-consent-text">
                 <strong>(Opcional)</strong> Autorizo el envío de recetas médicas oficiales, recordatorios de dosis y
                 confirmaciones de cita directamente a mi <strong>WhatsApp</strong>.
@@ -354,7 +354,7 @@
             </label>
 
             <label class="privacy-checkbox-label" for="client-consent-ia">
-              <input type="checkbox" id="client-consent-ia" checked class="privacy-checkbox">
+              <input type="checkbox" id="client-consent-ia" class="privacy-checkbox">
               <span class="privacy-consent-text">
                 <strong>(Opcional)</strong> Autorizo el triaje preliminar asistido por Inteligencia Artificial y la
                 transferencia internacional segura de datos a servidores en EE.UU. (Groq Inc. / Anthropic PBC) conforme
@@ -363,7 +363,7 @@
             </label>
 
             <button type="button" class="btn-privacy-modal-toggle" id="btn-open-privacy-modal">
-              📋 Ver Política de Privacidad, Transferencia Internacional y DPA
+              📋 Ver Privacidad, Términos, Reembolsos y DPA
             </button>
           </div>
 
@@ -1949,11 +1949,32 @@
             <p>Conforme a la Ley N° 21.719, tienes derecho a Acceso, Rectificación, Supresión, Oposición y Portabilidad.
               Si solicitas la supresión de tus datos, se genera un código de comprobante inmutable
               (<code>BAJA-XXXXXXXX</code>) con sellado HMAC-SHA256 en una tabla aislada de auditoría, anonimizando de
-              forma disociada tu nombre y teléfono para proteger la historia epidemiológica de la mascota.</p>
+              forma disociada tu nombre y teléfono para proteger la historia epidemiológica de la mascota. Cada correo
+              incluye enlace de baja en 1 clic.</p>
+          </div>
+          <div class="privacy-item">
+            <strong>(f) Términos, Política de Reembolsos y Cancelación Fácil:</strong>
+            <p>Las consultas pueden reprogramarse o cancelarse sin costo hasta 2 horas antes del bloque confirmado. Si la
+              atención no se realiza por causa imputable a la clínica, corresponde reembolso del 100% al mismo medio de
+              pago en 3 a 5 días hábiles. La Membresía Cuidado Continuo ($8.990 CLP/mes, IVA incluido) tiene renovación
+              automática mensual y puede cancelarse en 1 clic desde tu Carné 24/7 antes del siguiente cobro.</p>
+          </div>
+          <div class="privacy-item">
+            <strong>(g) Plazos de Retención de Datos:</strong>
+            <p>Grabaciones de voz: 0 días en disco (RAM volátil). Respaldos cifrados AES-256: rotación máxima de 14 días.
+              Registros legales de auditoría ARCO: 3 años. Fichas clínicas veterinarias: conservación mínima de 5 años
+              conforme a normativa sanitaria vigente.</p>
+          </div>
+          <div class="privacy-item">
+            <strong>(h) Cookies, Contacto y Derechos de Autor (Copyright):</strong>
+            <p id="privacy-copyright-text">No utilizamos cookies publicitarias ni rastreadores de terceros (solo memoria
+              local técnica para tema y preferencia visual). Para dudas, ejercicio de derechos ARSOP+ o reclamos de
+              propiedad intelectual/copyright, contáctanos en <strong>privacidad@covet.cl</strong> o al correo del
+              profesional indicado en la sección (a).</p>
           </div>
         </div>
         <div class="modal-privacy-footer">
-          <button type="button" class="btn-modal-understand" id="btn-understand-privacy">Entendido y Conforme</button>
+          <button type="button" class="btn-modal-understand" id="btn-understand-privacy">Cerrar</button>
         </div>
       </div>
     </div>
@@ -2125,12 +2146,15 @@
             </div>
 
             <label class="privacy-checkbox-label" for="sub-consent-ley21719" style="margin-top: 0.75rem;">
-              <input type="checkbox" id="sub-consent-ley21719" checked required class="privacy-checkbox">
+              <input type="checkbox" id="sub-consent-ley21719" required class="privacy-checkbox">
               <span class="privacy-consent-text">
-                Acepto los términos de la Membresía Cuidado Continuo y el tratamiento de datos clínicos conforme a la
-                <strong>Ley N° 21.719</strong> para recordatorios de vacunación y atención a domicilio.
+                Acepto los términos, política de reembolsos, la <strong>renovación automática mensual ($8.990 CLP/mes)</strong>
+                de la Membresía Cuidado Continuo y el tratamiento de datos clínicos conforme a la <strong>Ley N° 21.719</strong>.
               </span>
             </label>
+            <p style="font-size: 0.76rem; color: var(--text-muted); margin: 0.45rem 0 0;">
+              Sin permanencia mínima: podrás cancelar tu membresía en 1 clic cuando quieras desde tu Carné 24/7.
+            </p>
 
             <div style="margin-top: 1rem; display: flex; gap: 0.75rem; flex-wrap: wrap;">
               <button type="submit" class="btn-subscribe-pet" id="btn-confirm-subscription" style="width: 100%;">
@@ -2331,9 +2355,34 @@
       </div>
     </div>
 
+    <!-- Modal Soporte & Dudas (KB Oficial) -->
+    <div class="modal-backdrop hidden" id="modal-client-support">
+      <div class="glass-panel modal-privacy-card" style="max-width: 520px;">
+        <div class="modal-privacy-header">
+          <div class="privacy-icon-pill">💬 SOPORTE Y POLÍTICAS</div>
+          <h3>Ayuda sobre Citas, Reembolsos o Membresía</h3>
+          <button type="button" class="btn-close-modal" id="btn-close-support-modal" title="Cerrar">&times;</button>
+        </div>
+        <div class="modal-privacy-body">
+          <form id="form-client-support" style="display: flex; flex-direction: column; gap: 0.65rem;">
+            <label for="support-question-input" style="font-size: 0.84rem; font-weight: 700;">¿En qué te ayudamos?</label>
+            <input type="text" id="support-question-input" class="clinical-input" required placeholder="Ej: ¿Cuál es la política de reembolso o cancelación?">
+            <input type="tel" id="support-phone-input" class="clinical-input" placeholder="WhatsApp opcional (+569...) para ver tu cita real">
+            <button type="submit" class="btn-action-primary" id="btn-submit-support-ask">Consultar política / estado</button>
+          </form>
+          <div id="support-ask-answer" class="hidden" style="margin-top: 0.85rem; padding: 0.85rem; border-radius: 10px; background: rgba(15,23,42,0.04); border: 1px solid var(--border-glass); font-size: 0.85rem; white-space: pre-line;"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- Footer General -->
     <footer class="app-footer">
       <p>Portal Clínico Veterinario · Protección de Datos Ley N° 21.719 · Tecnología CoVet</p>
+      <div class="footer-legal-links">
+        <button type="button" class="footer-link-btn" id="btn-footer-privacy-legal">⚖️ Privacidad, Términos y Reembolsos</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="footer-link-btn" id="btn-footer-support-help">💬 Soporte, Bajas y Reembolsos</button>
+      </div>
     </footer>
   </div>
 

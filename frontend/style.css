@@ -5914,6 +5914,86 @@ body:has(#view-client.active) textarea {
   cursor: url('/pato-cursor.png') 10 4, text;
 }
 
+/* Fase 3: Liquid Glass sutil + Shader Aura GPU-friendly (0 lag móvil) */
+#view-client {
+  position: relative;
+}
+
+#view-client::before {
+  content: '';
+  position: fixed;
+  inset: -12% -10% auto -10%;
+  height: 440px;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 46% 58% at 18% 30%, color-mix(in srgb, var(--teal-primary) 16%, transparent), transparent 72%),
+    radial-gradient(ellipse 42% 52% at 82% 24%, color-mix(in srgb, var(--bio-indigo) 12%, transparent), transparent 74%);
+  animation: covetAmbientAura 18s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes covetAmbientAura {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.85; }
+  100% { transform: translate3d(2%, 14px, 0) scale(1.04); opacity: 1; }
+}
+
+.rare-card {
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    var(--shadow-glass),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 0 24px color-mix(in srgb, var(--teal-primary) 4%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce), (max-width: 640px) {
+  #view-client::before {
+    animation: none;
+  }
+}
+
+/* Footer legal, soporte y cancelación fácil */
+.footer-legal-links {
+  margin-top: 0.45rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.footer-link-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 0.2rem 0.35rem;
+}
+
+.footer-link-btn:hover {
+  color: var(--teal-primary);
+}
+
+.btn-cancel-membership-inline {
+  background: transparent;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.btn-cancel-membership-inline:hover {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
 
 
 

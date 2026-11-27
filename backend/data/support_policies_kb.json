@@ -1,0 +1,31 @@
+{
+  "version": "2026-11-27",
+  "politicas": {
+    "reembolsos": {
+      "titulo": "Política de Reembolsos y Reprogramación",
+      "resumen": "Las consultas a domicilio o telemedicina pueden reprogramarse o cancelarse sin costo hasta 2 horas antes del bloque confirmado. Si el profesional no puede asistir o la atención no se realiza por causa imputable a la clínica, corresponde reembolso del 100% del monto pagado al mismo medio de origen dentro de 3 a 5 días hábiles.",
+      "requiere_escalacion_excepcion": true
+    },
+    "cancelacion_citas": {
+      "titulo": "Cambios y Cancelación de Citas",
+      "resumen": "Un bloqueo temporal (HOLD_15_MIN) expira automáticamente a los 15 minutos sin cargos si no confirmas el pago. Para citas ya confirmadas, puedes solicitar reprogramación o cancelación escribiendo al WhatsApp de la clínica o desde el portal."
+    },
+    "membresia": {
+      "titulo": "Membresía Cuidado Continuo ($8.990 CLP/mes)",
+      "resumen": "Plan mensual con renovación automática de $8.990 CLP/mes (IVA incluido). Incluye vacunas anuales (Óctuple/Triple + Antirrábica), 1 visita a domicilio preventiva gratis al año, 20% de descuento en consultas extra/urgencias y Carné Digital 24/7. Sin permanencia mínima: puedes cancelar en 1 clic desde tu Carné 24/7 en cualquier momento antes del siguiente cobro."
+    },
+    "privacidad_ley21719": {
+      "titulo": "Privacidad, Retención y Derechos ARSOP+ (Ley N° 21.719)",
+      "resumen": "Los audios se procesan únicamente en memoria RAM volátil (0 días en disco). Los respaldos cifrados AES-256 rotan cada 14 días, la auditoría ARCO se conserva 3 años y las fichas clínicas se resguardan conforme a la normativa veterinaria vigente. Nunca entrenamos modelos de IA con datos personales. Puedes revocar correos con 1 clic o ejercer portabilidad/supresión ARSOP+."
+    },
+    "pagos": {
+      "titulo": "Medios de Pago y Transparencia ($0 cargos ocultos)",
+      "resumen": "Aceptamos Transferencia Electrónica Directa ($0 comisión adicional), MercadoPago (cuando la clínica tenga enlace activo) o confirmación directa por WhatsApp. El valor mostrado incluye IVA y no tiene cargos ocultos."
+    },
+    "contacto_copyright": {
+      "titulo": "Contacto y Propiedad Intelectual",
+      "resumen": "El responsable del tratamiento clínico es el profesional o clínica indicada en el portal (?vet=slug). Para consultas administrativas, derechos ARSOP+ o reclamos de derechos de autor/copyright sobre contenidos de la plataforma, escribe a privacidad@covet.cl."
+    }
+  },
+  "regla_escalacion": "Si el tutor solicita un reembolso fuera de regla general, reporta un problema recurrente o expresa molestia, no inventar compensaciones ni descuentos; registrar incidente en el Loop de Calidad y escalar al equipo humano de la clínica."
+}

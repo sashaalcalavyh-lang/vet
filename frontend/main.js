@@ -592,8 +592,68 @@ if (btnClosePrivacyModal) {
 if (btnUnderstandPrivacy) {
   btnUnderstandPrivacy.addEventListener('click', () => {
     if (modalPrivacyPolicy) modalPrivacyPolicy.classList.add('hidden');
-    const chk = document.getElementById('client-consent-ley21719');
-    if (chk) chk.checked = true;
+  });
+}
+
+const btnFooterPrivacyLegal = document.getElementById('btn-footer-privacy-legal');
+if (btnFooterPrivacyLegal) {
+  btnFooterPrivacyLegal.addEventListener('click', () => {
+    if (modalPrivacyPolicy) modalPrivacyPolicy.classList.remove('hidden');
+  });
+}
+
+const modalClientSupport = document.getElementById('modal-client-support');
+const btnFooterSupportHelp = document.getElementById('btn-footer-support-help');
+const btnCloseSupportModal = document.getElementById('btn-close-support-modal');
+const formClientSupport = document.getElementById('form-client-support');
+const supportQuestionInput = document.getElementById('support-question-input');
+const supportPhoneInput = document.getElementById('support-phone-input');
+const supportAskAnswer = document.getElementById('support-ask-answer');
+
+if (btnFooterSupportHelp && modalClientSupport) {
+  btnFooterSupportHelp.addEventListener('click', () => {
+    modalClientSupport.classList.remove('hidden');
+    if (supportQuestionInput) supportQuestionInput.focus();
+  });
+}
+if (btnCloseSupportModal && modalClientSupport) {
+  btnCloseSupportModal.addEventListener('click', () => {
+    modalClientSupport.classList.add('hidden');
+  });
+}
+if (modalClientSupport) {
+  modalClientSupport.addEventListener('click', (e) => {
+    if (e.target === modalClientSupport) modalClientSupport.classList.add('hidden');
+  });
+}
+if (formClientSupport) {
+  formClientSupport.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pregunta = (supportQuestionInput?.value || '').trim();
+    if (!pregunta) return;
+    if (supportAskAnswer) {
+      supportAskAnswer.classList.remove('hidden');
+      supportAskAnswer.textContent = '⏳ Consultando políticas y estado real...';
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/support-ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pregunta,
+          clinica_slug: activeVetSlug || 'dra-daniela-alcazar',
+          tutor_telefono: (supportPhoneInput?.value || '').trim() || null
+        })
+      });
+      const data = await res.json();
+      if (supportAskAnswer) {
+        supportAskAnswer.textContent = data.respuesta || 'No pudimos obtener respuesta.';
+      }
+    } catch (err) {
+      if (supportAskAnswer) {
+        supportAskAnswer.textContent = `Error consultando soporte: ${err.message}`;
+      }
+    }
   });
 }
 
@@ -4279,11 +4339,21 @@ async function lookupLiveCarnet(queryText = '') {
           `).join('')
         : `<div style="font-size: 0.78rem; color: #64748b; margin-top: 0.35rem;">✓ Sin patologías activas. Calendario preventivo al día.</div>`;
 
+      const isCancelled = (m.estado || '').toUpperCase() === 'CANCELADA';
+      const badgeBg = isCancelled ? '#64748b' : '#e91e63';
+      const badgeLabel = isCancelled ? 'MEMBRESÍA CANCELADA' : '✓ MEMBRESÍA ACTIVA';
+      const cancelBtnHtml = isCancelled
+        ? ''
+        : `<button type="button" class="btn-cancel-membership-inline" data-folio="${escapeHtml(m.folio_membresia)}" data-phone="${escapeHtml(m.tutor_telefono)}">Cancelar membresía</button>`;
+
       return `
         <div style="padding: 0.95rem 1.05rem; background: #fdf2f8; border: 1.5px solid rgba(233,30,99,0.26); border-radius: 12px; font-size: 0.84rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem;">
             <strong style="font-size: 0.96rem; color: #0f172a;">🐾 ${escapeHtml(m.paciente_nombre)} (${escapeHtml(m.especie)} · ${escapeHtml(m.raza)})</strong>
-            <span style="background: #e91e63; color: #fff; font-size: 0.72rem; font-weight: 800; padding: 0.2rem 0.55rem; border-radius: 999px;">✓ MEMBRESÍA ACTIVA</span>
+            <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+              <span style="background: ${badgeBg}; color: #fff; font-size: 0.72rem; font-weight: 800; padding: 0.2rem 0.55rem; border-radius: 999px;">${badgeLabel}</span>
+              ${cancelBtnHtml}
+            </div>
           </div>
           <div style="color: #475569; font-size: 0.8rem; margin-bottom: 0.45rem;">
             Tutor(a): <strong>${escapeHtml(m.tutor_nombre)}</strong> · Folio: <code>${escapeHtml(m.folio_membresia)}</code>
@@ -4300,6 +4370,37 @@ async function lookupLiveCarnet(queryText = '') {
         </div>
       `;
     }).join('');
+
+    liveCarnetResults.querySelectorAll('.btn-cancel-membership-inline').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const folio = btn.getAttribute('data-folio');
+        const tel = btn.getAttribute('data-phone');
+        if (!folio || !tel) return;
+        btn.disabled = true;
+        btn.textContent = 'Cancelando...';
+        try {
+          const cRes = await fetch(`${API_BASE}/api/v1/covet/membresias/cancelar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              folio_membresia: folio,
+              tutor_telefono: tel,
+              clinica_slug: activeVetSlug || 'dra-daniela-alcazar'
+            })
+          });
+          if (!cRes.ok) {
+            const eData = await cRes.json().catch(() => ({}));
+            throw new Error(eData.detail || `HTTP ${cRes.status}`);
+          }
+          showToast('Membresía cancelada sin cargos futuros.', 'success');
+          lookupLiveCarnet(tel);
+        } catch (cErr) {
+          showToast(`No se pudo cancelar: ${cErr.message}`, 'error');
+          btn.disabled = false;
+          btn.textContent = 'Cancelar membresía';
+        }
+      });
+    });
   } catch (err) {
     liveCarnetResults.innerHTML = `<div style="font-size: 0.82rem; color: #dc2626;">Error consultando carné: ${escapeHtml(err.message)}</div>`;
   }
