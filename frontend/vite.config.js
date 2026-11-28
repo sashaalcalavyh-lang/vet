@@ -74,6 +74,11 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
       },
+      '/health': {
+        target: 'https://vet-api.142.132.233.38.sslip.io',
+        changeOrigin: true,
+        secure: true,
+      },
     },
   },
 });

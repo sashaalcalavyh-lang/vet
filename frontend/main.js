@@ -662,7 +662,8 @@ if (formVetExclusiveLogin) {
 }
 
 if (formAdminAuth) {
-  formAdminAuth.addEventListener('submit', async () => {
+  formAdminAuth.addEventListener('submit', async (e) => {
+    e.preventDefault();
     const candidateKey = inputAdminKey ? inputAdminKey.value.trim() : '';
     if (!candidateKey) return;
     if (btnSubmitAdminAuth) {
@@ -746,7 +747,7 @@ function switchMainMode(mode) {
     if (btnModeAdmin) {
       btnModeAdmin.classList.remove('active');
       btnModeAdmin.setAttribute('aria-selected', 'false');
-      // Siempre visible para poder iniciar sesión como SuperAdmin
+      btnModeAdmin.classList.add('hidden');
     }
 
     // 2. Vistas
@@ -800,10 +801,14 @@ function switchMainMode(mode) {
       btnModeAdmin.classList.add('active');
       btnModeAdmin.setAttribute('aria-selected', 'true');
     }
-    btnModeClient.classList.remove('active');
-    btnModeClient.setAttribute('aria-selected', 'false');
-    btnModeVet.classList.remove('active');
-    btnModeVet.setAttribute('aria-selected', 'false');
+    if (btnModeClient) {
+      btnModeClient.classList.remove('active');
+      btnModeClient.setAttribute('aria-selected', 'false');
+    }
+    if (btnModeVet) {
+      btnModeVet.classList.remove('active');
+      btnModeVet.setAttribute('aria-selected', 'false');
+    }
 
     if (viewAdmin) {
       viewAdmin.classList.remove('hidden');
@@ -859,7 +864,13 @@ function activateVetView() {
   // Actualizar título del panel con identidad de la Dra. Daniela Alcázar
   const vetBrandTitle = document.querySelector('#view-vet .brand-title');
   if (vetBrandTitle) {
-    vetBrandTitle.innerHTML = `Dra. Daniela Alcázar <span class="badge-tag" style="background: rgba(233,30,99,0.14); color: #e91e63;">Portal Clínico</span>`;
+    const activeVetName = (sessionStorage.getItem('covet_vet_prof') || document.getElementById('client-header-brand-title')?.textContent || 'Portal Clínico').trim();
+    vetBrandTitle.textContent = `${activeVetName} `;
+    const badgeTag = document.createElement('span');
+    badgeTag.className = 'badge-tag';
+    badgeTag.style.cssText = 'background: color-mix(in srgb, var(--teal-primary, #0F766E) 14%, transparent); color: var(--teal-primary, #0F766E);';
+    badgeTag.textContent = 'Portal Clínico';
+    vetBrandTitle.appendChild(badgeTag);
   }
 
   // Actualizar URL sin recargar

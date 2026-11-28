@@ -14,3 +14,4 @@ data/*.db
 backups_offsite/
 .ui-feedback.json
 AUDITORIA_COVET.md
+.venv-test/
