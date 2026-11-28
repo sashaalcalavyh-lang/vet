@@ -1,6 +1,22 @@
 // CoVet Frontend — Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp
 // Monorepo Hetzner VPS + Vercel Edge
 
+import Lenis from 'lenis';
+
+// Lenis — scroll suave optimizado (un solo driver: autoRaf)
+const lenis = new Lenis({
+  autoRaf: true,
+  lerp: 0.08,
+  wheelMultiplier: 1.15,
+  touchMultiplier: 1.15,
+  gestureOrientation: 'vertical',
+  respectReducedMotion: true,
+});
+
+lenis.on('scroll', ({ scroll, velocity, direction, progress }) => {
+  // Sincronización opcional de animaciones vinculadas al scroll
+});
+
 const API_BASE = (import.meta.env.VITE_API_URL !== undefined)
   ? import.meta.env.VITE_API_URL
   : ((window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
@@ -599,6 +615,17 @@ const btnFooterPrivacyLegal = document.getElementById('btn-footer-privacy-legal'
 if (btnFooterPrivacyLegal) {
   btnFooterPrivacyLegal.addEventListener('click', () => {
     if (modalPrivacyPolicy) modalPrivacyPolicy.classList.remove('hidden');
+  });
+}
+
+if (btnOpenPrivacyModal) {
+  btnOpenPrivacyModal.addEventListener('click', () => {
+    if (modalPrivacyPolicy) modalPrivacyPolicy.classList.remove('hidden');
+  });
+}
+if (btnClosePrivacyModal) {
+  btnClosePrivacyModal.addEventListener('click', () => {
+    if (modalPrivacyPolicy) modalPrivacyPolicy.classList.add('hidden');
   });
 }
 
@@ -4130,11 +4157,11 @@ async function initWhiteLabelBranding() {
     const headerBrandSub = document.getElementById('client-header-brand-sub');
     if (headerBrandSub) {
       if (data.registro_profesional) {
-        headerBrandSub.textContent = `Canino, Cuy, Erizo, Felino, Hámster · ${data.registro_profesional} · Ley N° 21.719`;
+        headerBrandSub.textContent = `Canino, Cuy, Conejo, Erizo, Felino, Hámster · ${data.registro_profesional} · Ley N° 21.719`;
       } else if (data.mensaje_bienvenida && !data.slug.includes('daniela')) {
         headerBrandSub.textContent = data.mensaje_bienvenida;
       } else {
-        headerBrandSub.textContent = 'Canino, Cuy, Erizo, Felino, Hámster. Ley N° 21.719';
+        headerBrandSub.textContent = 'Canino, Cuy, Conejo, Erizo, Felino, Hámster. Ley N° 21.719';
       }
     }
 

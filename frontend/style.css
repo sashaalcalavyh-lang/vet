@@ -5994,10 +5994,54 @@ body:has(#view-client.active) textarea {
   color: #991b1b;
 }
 
+/* ========================================================
+   Skip link (accesibilidad — frontend-ui-engineering)
+   ======================================================== */
+.skip-link {
+  position: fixed;
+  left: -9999px;
+  top: 0.75rem;
+  z-index: 100000;
+  padding: 0.5rem 1rem;
+  background: #0d9488;
+  color: #fff;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.875rem;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  transition: left 0.1s ease;
+}
+.skip-link:focus {
+  left: 0.75rem;
+}
 
+/* Focus visible anillos claros (WCAG 2.1 AA) */
+*:focus-visible {
+  outline: 3px solid #0d9488;
+  outline-offset: 3px;
+}
 
+/* Hover micro-animaciones (design-taste-frontend rule 5)
+   Linked card levanta 2px, botón pisa en click. */
+.rare-card, .glass-panel, .client-card-clean, .client-pricing-card,
+.triage-header-banner, .triage-execution-form, .client-canvas-card {
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.rare-card:hover, .glass-panel:hover, .client-card-clean:hover,
+.client-pricing-card:hover, .triage-header-banner:hover,
+.triage-execution-form:hover, .client-canvas-card:hover {
+  transform: translateY(-2px);
+}
 
-
-
+.btn-action-primary, .btn-subscribe-pet, .btn-client-send, .btn-covet-mic,
+.btn-access-vet, .intent-chip, .btn-stage-back, .step-pill {
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.btn-action-primary:active, .btn-subscribe-pet:active, .btn-client-send:active,
+.btn-covet-mic:active, .btn-access-vet:active, .intent-chip:active,
+.btn-stage-back:active, .step-pill:active {
+  transform: translateY(1px);
+}
 
 
