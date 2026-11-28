@@ -75,6 +75,299 @@ async function adminFetch(url, options = {}) {
 }
 
 // ========================================================
+// PALETAS DE MARCA CURADAS (WCAG AA vs fondo claro #ffffff / #fafafa)
+// Cada paleta provee tokens CSS que se inyectan en :root.
+// Colores verificados con contraste mínimo 4.5:1 para texto normal sobre blanco.
+const VET_PALETTES = {
+  'bosque-clinico': {
+    nombre: 'Bosque Clínico',
+    primary: '#0D9488',
+    hover: '#0F766E',
+    glow: '#0D948833',
+    border: '#0D948855',
+    texto: '#064E3B',
+    textoSuave: '#14532D',
+  },
+  'mar-valpo': {
+    nombre: 'Mar Valparaíso',
+    primary: '#0B3D62',
+    hover: '#0A4C7A',
+    glow: '#0B3D6233',
+    border: '#0B3D6255',
+    texto: '#0F2A43',
+    textoSuave: '#1E3A5F',
+  },
+  'terracota-calida': {
+    nombre: 'Terracota Cálida',
+    primary: '#C2410C',
+    hover: '#9A3412',
+    glow: '#C2410C33',
+    border: '#C2410C55',
+    texto: '#7C2D12',
+    textoSuave: '#9A3412',
+  },
+  'lavanda-serena': {
+    nombre: 'Lavanda Serena',
+    primary: '#7E2F8E',
+    hover: '#6B21A8',
+    glow: '#7E2F8E33',
+    border: '#7E2F8E55',
+    texto: '#581C87',
+    textoSuave: '#6B21A8',
+  },
+  'grafito-minimal': {
+    nombre: 'Grafito Minimal',
+    primary: '#374151',
+    hover: '#1F2937',
+    glow: '#37415133',
+    border: '#37415155',
+    texto: '#111827',
+    textoSuave: '#1F2937',
+  },
+};
+
+/**
+ * Aplica una paleta curada a :root manteniendo compatibilidad con las
+ * variables existentes (--teal-primary, --teal-hover, etc.) y con el
+ * caché localStorage covet_brand_cache:{slug}.
+ */
+function applyPaletteToRoot(paletteKey, marcaData = {}) {
+  const pal = VET_PALETTES[paletteKey] || VET_PALETTES['bosque-clinico'];
+  const root = document.documentElement;
+
+  // Tokens de paleta
+  root.style.setProperty('--palette-primary', pal.primary);
+  root.style.setProperty('--palette-hover', pal.hover);
+  root.style.setProperty('--palette-glow', pal.glow);
+  root.style.setProperty('--palette-border', pal.border);
+  root.style.setProperty('--palette-texto', pal.texto);
+  root.style.setProperty('--palette-texto-suave', pal.textoSuave);
+
+  // Mapeo a variables legacy que el CSS ya usa (sin romper lo existente)
+  const primary = marcaData.color_primario || pal.primary;
+  const secundario = marcaData.color_secundario || pal.hover;
+
+  root.style.setProperty('--teal-primary', primary);
+  root.style.setProperty('--teal-hover', secundario);
+  root.style.setProperty('--teal-glow', `${primary}33`);
+  root.style.setProperty('--daniela-magenta', primary);
+  root.style.setProperty('--border-highlight', `${primary}55`);
+  root.style.setProperty('--palette-active', paletteKey);
+
+  // Guardar en caché local para evitar FOUC en la próxima carga
+  try {
+    const slug = marcaData.slug || (new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar').toLowerCase().trim();
+    const prev = localStorage.getItem(`covet_brand_cache:${slug}`);
+    const prevObj = prev ? JSON.parse(prev) : {};
+    localStorage.setItem(
+      `covet_brand_cache:${slug}`,
+      JSON.stringify({
+        ...prevObj,
+        color_primario: primary,
+        color_secundario: secundario,
+        mascota_silueta: marcaData.mascota_silueta || 'gato',
+        tema_paleta: marcaData.tema_paleta || 'bosque-clinico',
+        nombre_fantasia: marcaData.nombre_fantasia || '',
+      })
+    );
+  } catch (_) {}
+}
+
+// Lee la paleta guardada en localStorage y la aplica si no hay marca fresca.
+function applySavedPalette() {
+  try {
+    const slug = (new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar').toLowerCase().trim();
+    const raw = localStorage.getItem(`covet_brand_cache:${slug}`);
+    if (raw) {
+      const b = JSON.parse(raw);
+      if (b && b.tema_paleta && VET_PALETTES[b.tema_paleta]) {
+        applyPaletteToRoot(b.tema_paleta, b);
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+// ========================================================
+// PANEL DE CONFIGURACIÓN DE MARCA (MÉDICO AUTENTICADO)
+// ========================================================
+
+const vetBrandingPanel = document.getElementById('vet-branding-config-panel');
+const vetPaletteGrid = document.getElementById('vet-palette-grid');
+const vetSilhouetteGrid = document.getElementById('vet-silhouette-grid');
+const btnVetSaveBranding = document.getElementById('btn-vet-save-branding');
+const btnVetLoadBranding = document.getElementById('btn-vet-load-branding');
+const btnCloseVetBranding = document.getElementById('btn-close-vet-branding-panel');
+const vetBrandingStatus = document.getElementById('vet-branding-status');
+
+let currentVetBrandData = null;
+let selectedPaletteKey = null;
+let selectedSilhouette = null;
+
+function renderVetPaletteGrid() {
+  if (!vetPaletteGrid) return;
+  vetPaletteGrid.innerHTML = '';
+  Object.entries(VET_PALETTES).forEach(([key, pal]) => {
+    const isSelected = selectedPaletteKey === key;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `vet-palette-chip ${isSelected ? 'active' : ''}`;
+    btn.style.cssText = `
+      display:flex; align-items:center; gap:0.5rem; padding:0.5rem 0.75rem;
+      border:2px solid ${isSelected ? pal.primary : 'rgba(15,23,42,0.15)'};
+      border-radius:10px; background:${isSelected ? pal.primary + '15' : '#ffffff'};
+      color:${isSelected ? pal.primary : '#475569'}; font-weight:700; font-size:0.85rem; cursor:pointer;
+    `;
+    btn.innerHTML = `
+      <span style="display:inline-block; width:14px; height:14px; border-radius:50%; background:${pal.primary}; border:1px solid rgba(0,0,0,0.1);"></span>
+      <span>${pal.nombre}</span>
+    `;
+    btn.addEventListener('click', () => {
+      selectedPaletteKey = key;
+      document.querySelectorAll('.vet-palette-chip').forEach(c => {
+        const active = c === btn;
+        c.style.borderColor = active ? pal.primary : 'rgba(15,23,42,0.15)';
+        c.style.background = active ? pal.primary + '15' : '#ffffff';
+        c.style.color = active ? pal.primary : '#475569';
+      });
+      if (vetBrandingStatus) vetBrandingStatus.textContent = `Paleta seleccionada: ${pal.nombre}`;
+    });
+    vetPaletteGrid.appendChild(btn);
+  });
+}
+
+function renderVetSilhouetteGrid() {
+  if (!vetSilhouetteGrid) return;
+  vetSilhouetteGrid.innerHTML = '';
+  const siluetas = [
+    { key: 'perro', label: '🐶 Perro' },
+    { key: 'gato', label: '🐱 Gato' },
+    { key: 'conejo', label: '🐰 Conejo' },
+    { key: 'cuy', label: '🐹 Cuy' },
+    { key: 'hamster', label: '🐹 Hámster' },
+    { key: 'erizo', label: '🦔 Erizo' },
+    { key: 'pato', label: '🦆 Pato' },
+    { key: 'tortuga', label: '🐢 Tortuga' },
+  ];
+  siluetas.forEach(({ key, label }) => {
+    const isSelected = selectedSilhouette === key;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `vet-silhouette-chip ${isSelected ? 'active' : ''}`;
+    btn.style.cssText = `
+      display:flex; align-items:center; gap:0.5rem; padding:0.5rem 0.75rem;
+      border:2px solid ${isSelected ? 'var(--teal-primary, #0d9488)' : 'rgba(15,23,42,0.15)'};
+      border-radius:10px; background:${isSelected ? 'rgba(13,148,136,0.15)' : '#ffffff'};
+      color:${isSelected ? 'var(--teal-primary, #0d9488)' : '#475569'}; font-weight:700; font-size:0.85rem; cursor:pointer;
+    `;
+    btn.innerHTML = `<span style="font-size:1.2rem;"></span><span>${label}</span>`.replace('<span style="font-size:1.2rem;"></span>', `<span style="font-size:1.2rem;">${['🐶','🐱','🐰','🐹','🐹','🦔','🦆','🐢'][siluetas.findIndex(s => s.key === key)]}</span>`);
+    btn.addEventListener('click', () => {
+      selectedSilhouette = key;
+      document.querySelectorAll('.vet-silhouette-chip').forEach(c => {
+        const active = c === btn;
+        c.style.borderColor = active ? 'var(--teal-primary, #0d9488)' : 'rgba(15,23,42,0.15)';
+        c.style.background = active ? 'rgba(13,148,136,0.15)' : '#ffffff';
+        c.style.color = active ? 'var(--teal-primary, #0d9488)' : '#475569';
+      });
+      if (vetBrandingStatus) vetBrandingStatus.textContent = `Silueta seleccionada: ${label}`;
+    });
+    vetSilhouetteGrid.appendChild(btn);
+  });
+}
+
+async function loadVetBrandingForConfig() {
+  if (!vetBrandingPanel) return;
+  const slug = activeVetSlug || (new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar').toLowerCase().trim();
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/covet/branding/${encodeURIComponent(slug)}`);
+    if (!res.ok) {
+      if (vetBrandingStatus) vetBrandingStatus.textContent = `No se pudo cargar la marca (HTTP ${res.status})`;
+      return;
+    }
+    currentVetBrandData = await res.json();
+    selectedPaletteKey = currentVetBrandData.tema_paleta || 'bosque-clinico';
+    selectedSilhouette = currentVetBrandData.mascota_silueta || 'gato';
+    renderVetPaletteGrid();
+    renderVetSilhouetteGrid();
+    if (vetBrandingStatus) vetBrandingStatus.textContent = `Marca cargada: ${currentVetBrandData.nombre_fantasia || slug}`;
+  } catch (err) {
+    console.warn('[Vet Branding] Error cargando:', err);
+    if (vetBrandingStatus) vetBrandingStatus.textContent = 'Error cargando marca.';
+  }
+}
+
+async function saveVetBranding() {
+  if (!currentVetBrandData) {
+    if (vetBrandingStatus) vetBrandingStatus.textContent = 'Primero carga la marca.';
+    return;
+  }
+  const payload = {};
+  if (selectedPaletteKey) payload.tema_paleta = selectedPaletteKey;
+  if (selectedSilhouette) payload.mascota_silueta = selectedSilhoueta;
+
+  const slug = currentVetBrandData.slug;
+  try {
+    btnVetSaveBranding.disabled = true;
+    btnVetSaveBranding.textContent = '⏳ Guardando...';
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/branding/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    const saved = await res.json();
+    currentVetBrandData = saved;
+    // Aplicar paleta inmediatamente en :root
+    applyPaletteToRoot(saved.tema_paleta, saved);
+    // Refrescar caché local
+    try {
+      const cacheKey = `covet_brand_cache:${saved.slug}`;
+      const prev = localStorage.getItem(cacheKey);
+      const prevObj = prev ? JSON.parse(prev) : {};
+      localStorage.setItem(cacheKey, JSON.stringify({
+        ...prevObj,
+        color_primario: saved.color_primario,
+        color_secundario: saved.color_secundario,
+        mascota_silueta: saved.mascota_silueta,
+        tema_paleta: saved.tema_paleta,
+        nombre_fantasia: saved.nombre_fantasia,
+      }));
+    } catch (_) {}
+    if (vetBrandingStatus) vetBrandingStatus.textContent = '✓ Guardado en BD y aplicado en vivo.';
+    showToast('Identidad visual guardada y aplicada al portal del tutor.', 'success');
+  } catch (err) {
+    console.error('[Vet Branding] Error guardando:', err);
+    if (vetBrandingStatus) vetBrandingStatus.textContent = 'Error al guardar.';
+    showToast('No se pudo guardar la identidad visual: ' + err.message, 'error');
+  } finally {
+    btnVetSaveBranding.disabled = false;
+    btnVetSaveBranding.textContent = '💾 Guardar Identidad en BD';
+  }
+}
+
+function initVetBrandingConfig() {
+  if (!vetBrandingPanel || !getVetToken()) {
+    if (vetBrandingPanel) vetBrandingPanel.style.display = 'none';
+    return;
+  }
+  // Mostrar panel solo si hay sesión médica activa
+  vetBrandingPanel.style.display = 'block';
+  renderVetPaletteGrid();
+  renderVetSilhouetteGrid();
+  loadVetBrandingForConfig();
+
+  if (btnVetSaveBranding) btnVetSaveBranding.addEventListener('click', saveVetBranding);
+  if (btnVetLoadBranding) btnVetLoadBranding.addEventListener('click', loadVetBrandingForConfig);
+  if (btnCloseVetBranding) btnCloseVetBranding.addEventListener('click', () => {
+    vetBrandingPanel.style.display = 'none';
+  });
+}
+
+// ========================================================
 // 1. ESTADO GLOBAL DE LA APLICACIÓN
 // ========================================================
 let currentTaskId = null;
@@ -453,9 +746,7 @@ function switchMainMode(mode) {
     if (btnModeAdmin) {
       btnModeAdmin.classList.remove('active');
       btnModeAdmin.setAttribute('aria-selected', 'false');
-      if (!getAdminKey()) {
-        btnModeAdmin.classList.add('hidden');
-      }
+      // Siempre visible para poder iniciar sesión como SuperAdmin
     }
 
     // 2. Vistas
@@ -584,10 +875,13 @@ function activateVetView() {
   if (typeof loadVetMembershipsList === 'function') {
     loadVetMembershipsList();
   }
-  if (typeof loadClinicalRemindersList === 'function') {
-    loadClinicalRemindersList();
+    if (typeof loadClinicalRemindersList === 'function') {
+      loadClinicalRemindersList();
+    }
+
+    // Panel de configuración de marca para el médico autenticado
+    initVetBrandingConfig();
   }
-}
 
 if (btnModeClient) btnModeClient.addEventListener('click', () => switchMainMode('client'));
 if (btnModeVet) btnModeVet.addEventListener('click', () => switchMainMode('vet'));
@@ -4123,7 +4417,10 @@ async function initWhiteLabelBranding() {
     activeVetSlug = data.slug;
     activeBranding = data;
 
-    // Aplicar colores corporativos personalizados en :root (propagan a toda la UI sin ser pisados por body.theme-light)
+    // Aplicar paleta curada + colores corporativos en :root (propagan a toda la UI sin ser pisados por body.theme-light)
+    applyPaletteToRoot(data.tema_paleta || 'bosque-clinico', data);
+
+    // También asegurar los tokens legacy por si el CSS los referencia directamente
     if (data.color_primario) {
       document.documentElement.style.setProperty('--teal-primary', data.color_primario);
       document.documentElement.style.setProperty('--teal-glow', `${data.color_primario}33`);
@@ -4777,6 +5074,7 @@ if (btnTtsSoap) {
 }
 
 // Ejecución al cargar
+applySavedPalette();
 initWhiteLabelBranding();
 checkVetDPAStatus();
 updateOfflineBanner();

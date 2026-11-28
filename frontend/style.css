@@ -2637,6 +2637,14 @@ body[data-active-view="client"] .theme-toggle-btn {
 /* ======================================================== */
 .mode-btn.mode-btn-admin {
   color: var(--bio-indigo);
+  position: relative;
+  z-index: 9999;
+  pointer-events: auto;
+  cursor: pointer !important;
+}
+
+.mode-btn.mode-btn-admin:active {
+  transform: scale(0.96);
 }
 
 .mode-btn.mode-btn-admin.active {

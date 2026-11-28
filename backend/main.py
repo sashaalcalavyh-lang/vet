@@ -812,6 +812,8 @@ class ClinicaMarcaDB(Base):
     password_hash = Column(String(256), nullable=True)
     mp_access_token = Column(Text, nullable=True)
     mp_public_key = Column(String(140), nullable=True)
+    mascota_silueta = Column(String(20), default='gato')
+    tema_paleta = Column(String(40), default='bosque-clinico')
     activo = Column(Boolean, default=True)
     dpa_aceptado = Column(Boolean, default=False)
     fecha_dpa = Column(DateTime, nullable=True)
@@ -1039,6 +1041,8 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS registro_profesional VARCHAR(120);"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mp_access_token TEXT;"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mp_public_key VARCHAR(140);"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mascota_silueta VARCHAR(20) DEFAULT 'gato';"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS tema_paleta VARCHAR(40) DEFAULT 'bosque-clinico';"))
 
             # Backfill seguro hacia dra-daniela-alcazar para datos existentes sin clinica_slug
             conn.execute(text("UPDATE tutores SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
@@ -6114,6 +6118,18 @@ class BrandingUpsert(BaseModel):
     vet_password: Optional[str] = Field(None, min_length=6, max_length=120, description="Contraseña inicial/nueva (se almacena con PBKDF2-SHA256)")
     mp_access_token: Optional[str] = Field(None, max_length=250, description="Access Token MercadoPago propio de la clínica (opcional)")
     mp_public_key: Optional[str] = Field(None, max_length=140, description="Public Key MercadoPago de la clínica (opcional)")
+    mascota_silueta: str = Field(
+        'gato',
+        pattern=r'^(perro|gato|conejo|cuy|hamster|erizo|pato|tortuga)$',
+        example='gato',
+        description="Silueta de mascota del branding clínico"
+    )
+    tema_paleta: str = Field(
+        'bosque-clinico',
+        pattern=r'^(bosque-clinico|mar-valpo|terracota-calida|lavanda-serena|grafito-minimal)$',
+        example='bosque-clinico',
+        description="Paleta de colores curada para la marca"
+    )
     activo: bool = True
     dpa_aceptado: bool = Field(False, description="El veterinario firmó el Contrato de Encargo de Tratamiento (DPA)")
 
@@ -6140,6 +6156,8 @@ def _branding_public(m: ClinicaMarcaDB) -> Dict[str, Any]:
         "mensaje_bienvenida": m.mensaje_bienvenida,
         "has_mp_mercadopago": bool(m.mp_access_token),
         "dpa_vigente": bool(m.dpa_aceptado),
+        "mascota_silueta": m.mascota_silueta,
+        "tema_paleta": m.tema_paleta,
     }
 
 
@@ -6245,6 +6263,64 @@ def upsert_branding(slug: str, req: BrandingUpsert, db: Session = Depends(get_db
         "fecha_dpa": marca.fecha_dpa.isoformat() if marca.fecha_dpa else None,
         "version_dpa": marca.version_dpa,
         "link_cliente": f"/?vet={clean_slug}",
+    }
+
+
+class VetBrandingUpdate(BaseModel):
+    """Campos de marca que el médico veterinario autenticado puede actualizar en su propia clínica."""
+    mascota_silueta: Optional[str] = Field(
+        None,
+        pattern=r'^(perro|gato|conejo|cuy|hamster|erizo|pato|tortuga)$',
+        example='gato',
+    )
+    tema_paleta: Optional[str] = Field(
+        None,
+        pattern=r'^(bosque-clinico|mar-valpo|terracota-calida|lavanda-serena|grafito-minimal)$',
+        example='bosque-clinico',
+    )
+
+
+@app.put("/api/v1/covet/vet/branding/{slug}", dependencies=[Depends(require_vet_session)])
+def actualizar_branding_vet(
+    slug: str,
+    req: VetBrandingUpdate,
+    db: Session = Depends(get_db),
+    session: Dict[str, Any] = Depends(require_vet_session),
+):
+    """Médico autenticado (Bearer session_token): actualiza silueta y paleta de su propia clínica."""
+    clean_slug = slug.lower().strip()
+    vet_slug = (session.get("slug") or "").strip().lower()
+    if not vet_slug:
+        raise HTTPException(status_code=403, detail="Token sin clínica asociada.")
+    # El médico solo puede editar su propia clínica (el superadmin usa el endpoint /admin/).
+    if vet_slug != clean_slug:
+        raise HTTPException(
+            status_code=403,
+            detail="No tienes permiso para modificar la marca de otra clínica.",
+        )
+
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clean_slug).first()
+    if not marca:
+        raise HTTPException(status_code=404, detail="Marca no encontrada.")
+
+    if req.mascota_silueta is not None:
+        marca.mascota_silueta = req.mascota_silueta
+    if req.tema_paleta is not None:
+        marca.tema_paleta = req.tema_paleta
+
+    marca.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    db.refresh(marca)
+
+    # Invalidar caché de banner/medios de esta clínica
+    _invalidate_wa_media_cache(f"banner:{clean_slug}")
+    logger.info(
+        f"[White-Label Vet] Médico actualizó marca '{clean_slug}': "
+        f"silueta={marca.mascota_silueta}, paleta={marca.tema_paleta}"
+    )
+    return {
+        **_branding_public(marca),
+        "mensaje": "Marca actualizada correctamente.",
     }
 
 

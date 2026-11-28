@@ -69,6 +69,10 @@
         <button class="btn-access-vet" id="btn-access-vet" title="Portal Clínico — Acceso Médico (Dra. Daniela Alcázar)">
           <span class="mode-icon">🩺</span> Acceso Médico
         </button>
+        <button class="mode-btn mode-btn-admin" id="btn-mode-admin" title="Panel Ejecutivo SuperAdmin Sasha" onclick="switchMainMode('admin')">
+          <span class="mode-icon">⚡</span>
+          <span class="mode-text">Sasha Admin</span>
+        </button>
       </div>
 
       <div class="top-bar-right">
@@ -1451,6 +1455,47 @@
                 <p><strong>• Pines de Clínica y Urgencias 24h (SuperAdmin):</strong> en <em>Marca Blanca</em> puedes guardar tu pin de consulta física (cuando preguntan <em>"¿dónde quedan?"</em>) y tu pin de urgencias 24h aliado (se envía automático en triajes graves rojos).</p>
               </div>
             </section>
+
+            <!-- ======================================================= -->
+            <!-- PANEL DE CONFIGURACIÓN DE MARCA (MÉDICO AUTENTICADO)     -->
+            <!-- ======================================================= -->
+            <section class="panel-card glass-panel" id="vet-branding-config-panel" style="border-left:4px solid var(--teal-primary, #0d9488); display:none;">
+              <div class="panel-header" style="display:flex; align-items:center; justify-content:space-between; gap:1rem;">
+                <div>
+                  <h2>🎨 Identidad Visual de tu Clínica</h2>
+                  <p>Personaliza colores y silueta de tu portal Clínica White-Label.</p>
+                </div>
+                <button type="button" class="btn-close-modal" id="btn-close-vet-branding-panel" title="Cerrar panel">&times;</button>
+              </div>
+
+              <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1rem; align-items:start;">
+                <!-- Paletas -->
+                <div style="background:rgba(15,23,42,0.03); border:1px solid var(--border-glass); border-radius:12px; padding:1rem;">
+                  <div style="font-weight:700; color:var(--teal-primary, #0d9488); margin-bottom:0.75rem; font-size:0.9rem;">🎨 Paleta de Colores</div>
+                  <div id="vet-palette-grid" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+                </div>
+
+                <!-- Siluetas -->
+                <div style="background:rgba(15,23,42,0.03); border:1px solid var(--border-glass); border-radius:12px; padding:1rem;">
+                  <div style="font-weight:700; color:var(--teal-primary, #0d9488); margin-bottom:0.75rem; font-size:0.9rem;">🐾 Silueta de Mascota</div>
+                  <div id="vet-silhouette-grid" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+                </div>
+              </div>
+
+              <div style="margin-top:1rem; display:flex; gap:0.75rem; justify-content:flex-start;">
+                <button type="button" id="btn-vet-save-branding" class="btn-action-primary" style="padding:0.75rem 1.5rem;">
+                  💾 Guardar Identidad en BD
+                </button>
+                <button type="button" id="btn-vet-load-branding" class="btn-action-outline" style="padding:0.75rem 1.5rem; border:1px solid var(--border-glass); background:transparent; color:inherit; cursor:pointer;">
+                  ↻ Cargar Actual
+                </button>
+                <span id="vet-branding-status" style="font-size:0.8rem; color:var(--text-dim); margin-left:auto;"></span>
+              </div>
+
+              <div style="margin-top:0.75rem; font-size:0.8rem; color:var(--text-dim); background:rgba(233,30,99,0.08); border:1px solid rgba(233,30,99,0.15); border-radius:8px; padding:0.75rem;">
+                <strong>Nota:</strong> solo tu clínica autenticada puede modificar estos datos. Los cambios se reflejan inmediatamente en el portal del tutor (<code>?vet=tu-slug</code>) y se guardan en PostgreSQL (tabla <code>clinicas_marca</code>).
+              </div>
+            </section>
           </div>
         </section>
       </main>
@@ -2392,6 +2437,30 @@
         <button type="button" class="footer-link-btn" id="btn-footer-support-help">💬 Soporte, Bajas y Reembolsos</button>
       </div>
     </footer>
+  </div>
+
+  <!-- Modal de Autenticación SuperAdmin (Sasha Admin) -->
+  <div class="modal-backdrop hidden" id="modal-admin-auth">
+    <div class="glass-panel modal-dpa-card" style="max-width: 480px;">
+      <div class="modal-privacy-header">
+        <div class="privacy-icon-pill">⚡ SUPERADMIN SASHA</div>
+        <h3>Panel Ejecutivo SuperAdmin</h3>
+        <button type="button" class="btn-close-modal" id="btn-close-admin-modal" title="Cerrar">&times;</button>
+      </div>
+      <div class="modal-privacy-body">
+        <form id="form-admin-auth">
+          <div class="input-group" style="margin-bottom: 1rem;">
+            <label for="input-admin-key" style="font-size: 0.85rem; font-weight: 700;">Admin Key *</label>
+            <input type="password" id="input-admin-key" class="clinical-input font-mono" placeholder="Ingresa ADMIN_API_KEY..." required autocomplete="current-password">
+          </div>
+          <div class="pin-error-text hidden" id="admin-auth-error">Llave administrativa inválida.</div>
+          <div class="pin-actions-wrap" style="margin-top: 1rem; display: flex; gap: 0.75rem; flex-wrap: wrap;">
+            <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-admin-auth">Verificar y Entrar</button>
+            <button type="button" class="btn-login-back-client" id="btn-admin-auth-back">← Volver a Vista Cliente</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <!-- Toast Container -->
