@@ -1,7 +1,10 @@
+import gsap from 'gsap';
+import { initCovetLanding } from './covet-landing.js';
 // CoVet Frontend — Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp
 // Monorepo Hetzner VPS + Vercel Edge
 
 import Lenis from 'lenis';
+import {PET_SPECIES_META, getPetSilhouetteSvg, mountPetMascot, setPetMascotSpecies, setPetMascotState, setPetMascotDoctorName, skipHeroMascotIntro, showVetWelcomeSplash, mountCompanionMascot, get3DMascotUrl , getRecolored3DMascotUrl } from './pet-silhouettes.js';
 
 // Lenis — scroll suave optimizado (un solo driver: autoRaf)
 const lenis = new Lenis({
@@ -144,8 +147,9 @@ function applyPaletteToRoot(paletteKey, marcaData = {}) {
   root.style.setProperty('--palette-texto-suave', pal.textoSuave);
 
   // Mapeo a variables legacy que el CSS ya usa (sin romper lo existente)
-  const primary = marcaData.color_primario || pal.primary;
-  const secundario = marcaData.color_secundario || pal.hover;
+  const hasCurated = Boolean(paletteKey && VET_PALETTES[paletteKey]);
+  const primary = hasCurated ? pal.primary : (marcaData.color_primario || pal.primary);
+  const secundario = hasCurated ? pal.hover : (marcaData.color_secundario || pal.hover);
 
   root.style.setProperty('--teal-primary', primary);
   root.style.setProperty('--teal-hover', secundario);
@@ -173,6 +177,57 @@ function applyPaletteToRoot(paletteKey, marcaData = {}) {
   } catch (_) {}
 }
 
+
+// === FIX #3: RECOLOREO DE TRAJE 3D EN PORTAL TUTOR ===
+function recolorClientMascots(species, primaryHex) {
+  if (typeof getRecolored3DMascotUrl !== 'function') return;
+  const sp = species
+    || (typeof activeBranding !== 'undefined' && activeBranding && activeBranding.mascota_silueta)
+    || (typeof selectedSilhouette !== 'undefined' && selectedSilhouette)
+    || 'gato';
+  const hex = primaryHex
+    || getComputedStyle(document.documentElement).getPropertyValue('--palette-primary').trim()
+    || '#0D9488';
+
+  const targets = [
+    document.getElementById('client-mascot-stage'),
+    document.getElementById('client-companion-mascot'),
+  ].filter(Boolean);
+
+  targets.forEach((box) => {
+    const seq = Number(box.dataset.recolorSeq || 0) + 1;
+    box.dataset.recolorSeq = String(seq);
+    getRecolored3DMascotUrl(sp, hex).then((coloredUrl) => {
+      if (!coloredUrl || box.dataset.recolorSeq !== String(seq)) return;
+      const applyToImg = () => {
+        const imgEl = box.querySelector('img');
+        if (imgEl) {
+          imgEl.src = coloredUrl;
+          return true;
+        }
+        return false;
+      };
+      if (!applyToImg()) {
+        setTimeout(applyToImg, 120);
+        setTimeout(applyToImg, 450);
+      }
+    }).catch(() => {});
+  });
+}
+
+// === REFRESCAR LÁMINAS AL CAMBIAR PALETA ===
+const _origApplyPaletteToRoot = applyPaletteToRoot;
+applyPaletteToRoot = function(paletteKey, marcaData = {}) {
+  const res = _origApplyPaletteToRoot(paletteKey, marcaData);
+  if (typeof renderEduCardsGallery === 'function' && Array.isArray(cachedEduCards) && cachedEduCards.length) {
+    renderEduCardsGallery(cachedEduCards);
+  }
+  const palObj = VET_PALETTES[paletteKey] || VET_PALETTES['bosque-clinico'];
+  const effectiveHex = (paletteKey && VET_PALETTES[paletteKey]) ? palObj.primary : (marcaData.color_primario || palObj.primary);
+  recolorClientMascots(marcaData.mascota_silueta, effectiveHex);
+  return res;
+};
+
 // Lee la paleta guardada en localStorage y la aplica si no hay marca fresca.
 function applySavedPalette() {
   try {
@@ -181,6 +236,7 @@ function applySavedPalette() {
     if (raw) {
       const b = JSON.parse(raw);
       if (b && b.tema_paleta && VET_PALETTES[b.tema_paleta]) {
+        if (b.mascota_silueta) setPetMascotSpecies(b.mascota_silueta);
         applyPaletteToRoot(b.tema_paleta, b);
         return true;
       }
@@ -190,7 +246,7 @@ function applySavedPalette() {
 }
 
 // ========================================================
-// PANEL DE CONFIGURACIÓN DE MARCA (MÉDICO AUTENTICADO)
+// PANEL DE CONFIGURACIÓN DE MARCA — ESTUDIO INTERACTIVO (MÉDICO)
 // ========================================================
 
 const vetBrandingPanel = document.getElementById('vet-branding-config-panel');
@@ -201,9 +257,139 @@ const btnVetLoadBranding = document.getElementById('btn-vet-load-branding');
 const btnCloseVetBranding = document.getElementById('btn-close-vet-branding-panel');
 const vetBrandingStatus = document.getElementById('vet-branding-status');
 
+const STUDIO_3D_SPECIES = [
+  { key: 'gato', label: 'Gato 3D' },
+  { key: 'perro', label: 'Perro 3D' },
+  { key: 'pato', label: 'Pato 3D' },
+];
+
 let currentVetBrandData = null;
-let selectedPaletteKey = null;
-let selectedSilhouette = null;
+let selectedPaletteKey = 'bosque-clinico';
+let selectedSilhouette = 'gato';
+let studioCursorBadge = null;
+
+function flyElementToTarget(sourceEl, targetEl, { color = null, html = '' } = {}, onArrive) {
+  if (!sourceEl || !targetEl) {
+    if (typeof onArrive === 'function') onArrive();
+    return;
+  }
+  const sRect = sourceEl.getBoundingClientRect();
+  const tRect = targetEl.getBoundingClientRect();
+  const flyer = document.createElement('div');
+  flyer.className = 'vet-studio-flyer';
+  if (color) {
+    flyer.style.background = color;
+    flyer.style.boxShadow = `0 6px 18px ${color}88`;
+  } else {
+    flyer.classList.add('is-mascot');
+    flyer.innerHTML = html;
+  }
+  document.body.appendChild(flyer);
+
+  const startX = sRect.left + sRect.width / 2;
+  const startY = sRect.top + sRect.height / 2;
+  const endX = tRect.left + tRect.width / 2;
+  const endY = tRect.top + tRect.height / 2;
+
+  gsap.set(flyer, { left: startX, top: startY, xPercent: -50, yPercent: -50, scale: 0.7, opacity: 1 });
+  const midX = (startX + endX) / 2;
+  const midY = Math.min(startY, endY) - 42;
+
+  const tl = gsap.timeline({
+    onComplete: () => {
+      flyer.remove();
+      if (typeof onArrive === 'function') onArrive();
+    },
+  });
+  tl.to(flyer, { left: midX, top: midY, scale: 1.18, duration: 0.2, ease: 'power2.out' })
+    .to(flyer, { left: endX, top: endY, scale: 0.45, opacity: 0.25, duration: 0.22, ease: 'power2.in' });
+}
+
+function pulseStudioPhone(colorHex) {
+  const phone = document.getElementById('vet-studio-phone');
+  const splash = document.getElementById('vet-studio-splash');
+  if (phone) {
+    gsap.fromTo(phone, { scale: 0.96 }, { scale: 1, duration: 0.42, ease: 'elastic.out(1, 0.45)' });
+  }
+  if (splash && colorHex) {
+    splash.style.background = `radial-gradient(circle, ${colorHex}45 0%, transparent 70%)`;
+    gsap.fromTo(splash, { scale: 0.2, opacity: 0.9 }, { scale: 2.2, opacity: 0, duration: 0.55, ease: 'power2.out' });
+  }
+}
+
+function updateStudioCursorDrop(colorHex) {
+  if (studioCursorBadge) {
+    studioCursorBadge.style.background = colorHex || '#0D9488';
+  }
+}
+
+function initStudioDesktopCursor() {
+  if (!vetBrandingPanel || !window.matchMedia('(pointer: fine)').matches) return;
+  if (studioCursorBadge) return;
+
+  studioCursorBadge = document.createElement('div');
+  studioCursorBadge.className = 'vet-studio-cursor-drop';
+  studioCursorBadge.style.opacity = '0';
+  document.body.appendChild(studioCursorBadge);
+
+  const qx = gsap.quickTo(studioCursorBadge, 'left', { duration: 0.14, ease: 'power3.out' });
+  const qy = gsap.quickTo(studioCursorBadge, 'top', { duration: 0.14, ease: 'power3.out' });
+
+  vetBrandingPanel.addEventListener('pointerenter', () => {
+    const pal = VET_PALETTES[selectedPaletteKey] || VET_PALETTES['bosque-clinico'];
+    updateStudioCursorDrop(pal.primary);
+    gsap.to(studioCursorBadge, { opacity: 1, scale: 1, duration: 0.18 });
+  });
+  vetBrandingPanel.addEventListener('pointerleave', () => {
+    gsap.to(studioCursorBadge, { opacity: 0, scale: 0.5, duration: 0.16 });
+  });
+  vetBrandingPanel.addEventListener('pointermove', (e) => {
+    qx(e.clientX + 18);
+    qy(e.clientY + 18);
+  }, { passive: true });
+}
+
+function updateVetBrandingPreview({ animateSplash = false } = {}) {
+  const pal = VET_PALETTES[selectedPaletteKey] || VET_PALETTES['bosque-clinico'];
+  const species = selectedSilhouette || (currentVetBrandData && currentVetBrandData.mascota_silueta) || 'gato';
+  const docName = (currentVetBrandData && currentVetBrandData.nombre_fantasia
+    ? currentVetBrandData.nombre_fantasia.split('-')[0].trim()
+    : 'tu veterinaria');
+
+  applyPaletteToRoot(selectedPaletteKey, {
+    ...(currentVetBrandData || {}),
+    tema_paleta: selectedPaletteKey,
+    color_primario: pal.primary,
+    color_secundario: pal.hover,
+  });
+  document.documentElement.style.setProperty('--teal-primary', pal.primary);
+  document.documentElement.style.setProperty('--teal-hover', pal.hover);
+  document.documentElement.style.setProperty('--daniela-magenta', pal.primary);
+  updateStudioCursorDrop(pal.primary);
+
+  const phone = document.getElementById('vet-studio-phone');
+  const docEl = document.getElementById('vet-studio-phone-doctor');
+  const bubbleDocEl = document.getElementById('vet-studio-bubble-doc');
+  const mascotBox = document.getElementById('vet-studio-phone-mascot');
+
+  if (phone) {
+    phone.style.setProperty('--studio-primary', pal.primary);
+    phone.style.setProperty('--studio-hover', pal.hover);
+  }
+  if (docEl) docEl.textContent = docName;
+  if (bubbleDocEl) bubbleDocEl.textContent = docName;
+  if (mascotBox) {
+    mountCompanionMascot(mascotBox, species);
+    const seq = (Number(mascotBox.dataset.recolorSeq || 0) + 1);
+    mascotBox.dataset.recolorSeq = String(seq);
+    getRecolored3DMascotUrl(species, pal.primary).then((coloredUrl) => {
+      if (!coloredUrl || mascotBox.dataset.recolorSeq !== String(seq)) return;
+      const imgEl = mascotBox.querySelector('img');
+      if (imgEl) imgEl.src = coloredUrl;
+    });
+  }
+  if (animateSplash) pulseStudioPhone(pal.primary);
+}
 
 function renderVetPaletteGrid() {
   if (!vetPaletteGrid) return;
@@ -212,26 +398,25 @@ function renderVetPaletteGrid() {
     const isSelected = selectedPaletteKey === key;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `vet-palette-chip ${isSelected ? 'active' : ''}`;
-    btn.style.cssText = `
-      display:flex; align-items:center; gap:0.5rem; padding:0.5rem 0.75rem;
-      border:2px solid ${isSelected ? pal.primary : 'rgba(15,23,42,0.15)'};
-      border-radius:10px; background:${isSelected ? pal.primary + '15' : '#ffffff'};
-      color:${isSelected ? pal.primary : '#475569'}; font-weight:700; font-size:0.85rem; cursor:pointer;
-    `;
+    btn.className = `vet-studio-jar vet-palette-chip ${isSelected ? 'active' : ''}`;
+    btn.style.setProperty('--jar-color', pal.primary);
+    btn.style.setProperty('--jar-dark', pal.hover);
     btn.innerHTML = `
-      <span style="display:inline-block; width:14px; height:14px; border-radius:50%; background:${pal.primary}; border:1px solid rgba(0,0,0,0.1);"></span>
-      <span>${pal.nombre}</span>
+      <span class="vet-jar-cap"></span>
+      <span class="vet-jar-body">
+        <span class="vet-jar-liquid"></span>
+        <span class="vet-jar-shine"></span>
+      </span>
+      <span class="vet-jar-label">${pal.nombre}</span>
     `;
     btn.addEventListener('click', () => {
       selectedPaletteKey = key;
-      document.querySelectorAll('.vet-palette-chip').forEach(c => {
-        const active = c === btn;
-        c.style.borderColor = active ? pal.primary : 'rgba(15,23,42,0.15)';
-        c.style.background = active ? pal.primary + '15' : '#ffffff';
-        c.style.color = active ? pal.primary : '#475569';
+      vetPaletteGrid.querySelectorAll('.vet-studio-jar').forEach((c) => c.classList.toggle('active', c === btn));
+      const phone = document.getElementById('vet-studio-phone');
+      flyElementToTarget(btn, phone, { color: pal.primary }, () => {
+        updateVetBrandingPreview({ animateSplash: true });
       });
-      if (vetBrandingStatus) vetBrandingStatus.textContent = `Paleta seleccionada: ${pal.nombre}`;
+      if (vetBrandingStatus) vetBrandingStatus.textContent = `Paleta aplicada en vista previa: ${pal.nombre}`;
     });
     vetPaletteGrid.appendChild(btn);
   });
@@ -240,40 +425,89 @@ function renderVetPaletteGrid() {
 function renderVetSilhouetteGrid() {
   if (!vetSilhouetteGrid) return;
   vetSilhouetteGrid.innerHTML = '';
-  const siluetas = [
-    { key: 'perro', label: '🐶 Perro' },
-    { key: 'gato', label: '🐱 Gato' },
-    { key: 'conejo', label: '🐰 Conejo' },
-    { key: 'cuy', label: '🐹 Cuy' },
-    { key: 'hamster', label: '🐹 Hámster' },
-    { key: 'erizo', label: '🦔 Erizo' },
-    { key: 'pato', label: '🦆 Pato' },
-    { key: 'tortuga', label: '🐢 Tortuga' },
-  ];
-  siluetas.forEach(({ key, label }) => {
+
+  const detected3D = PET_SPECIES_META
+    .filter(({ key }) => Boolean(get3DMascotUrl(key)))
+    .map(({ key, label }) => ({ key, label: `${label} 3D` }));
+  const list = detected3D.length > 0 ? detected3D : [...STUDIO_3D_SPECIES];
+  if (selectedSilhouette && !list.some((s) => s.key === selectedSilhouette)) {
+    const fallbackMeta = PET_SPECIES_META.find((m) => m.key === selectedSilhouette);
+    if (fallbackMeta) list.push({ key: fallbackMeta.key, label: fallbackMeta.label });
+  }
+  const title3d = document.getElementById('vet-studio-mascots-title');
+  if (title3d) title3d.textContent = `🐾 Mascotas 3D (${list.length})`;
+
+  list.forEach(({ key, label }) => {
     const isSelected = selectedSilhouette === key;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `vet-silhouette-chip ${isSelected ? 'active' : ''}`;
-    btn.style.cssText = `
-      display:flex; align-items:center; gap:0.5rem; padding:0.5rem 0.75rem;
-      border:2px solid ${isSelected ? 'var(--teal-primary, #0d9488)' : 'rgba(15,23,42,0.15)'};
-      border-radius:10px; background:${isSelected ? 'rgba(13,148,136,0.15)' : '#ffffff'};
-      color:${isSelected ? 'var(--teal-primary, #0d9488)' : '#475569'}; font-weight:700; font-size:0.85rem; cursor:pointer;
+    btn.className = `vet-studio-mascot-card vet-silhouette-chip ${isSelected ? 'active' : ''}`;
+    const thumbHtml = getPetSilhouetteSvg(key, { mini: true });
+    btn.innerHTML = `
+      <span class="vet-studio-mascot-thumb">${thumbHtml}</span>
+      <span class="vet-studio-mascot-name">${label}</span>
     `;
-    btn.innerHTML = `<span style="font-size:1.2rem;"></span><span>${label}</span>`.replace('<span style="font-size:1.2rem;"></span>', `<span style="font-size:1.2rem;">${['🐶','🐱','🐰','🐹','🐹','🦔','🦆','🐢'][siluetas.findIndex(s => s.key === key)]}</span>`);
     btn.addEventListener('click', () => {
       selectedSilhouette = key;
-      document.querySelectorAll('.vet-silhouette-chip').forEach(c => {
-        const active = c === btn;
-        c.style.borderColor = active ? 'var(--teal-primary, #0d9488)' : 'rgba(15,23,42,0.15)';
-        c.style.background = active ? 'rgba(13,148,136,0.15)' : '#ffffff';
-        c.style.color = active ? 'var(--teal-primary, #0d9488)' : '#475569';
+      vetSilhouetteGrid.querySelectorAll('.vet-studio-mascot-card').forEach((c) => c.classList.toggle('active', c === btn));
+      const mascotTarget = document.getElementById('vet-studio-phone-mascot');
+      flyElementToTarget(btn, mascotTarget, { html: thumbHtml }, () => {
+        setPetMascotSpecies(key);
+        updateVetBrandingPreview();
+        const phone = document.getElementById('vet-studio-phone');
+        if (phone) gsap.fromTo(phone, { y: 4 }, { y: 0, duration: 0.35, ease: 'elastic.out(1, 0.45)' });
       });
-      if (vetBrandingStatus) vetBrandingStatus.textContent = `Silueta seleccionada: ${label}`;
+      if (vetBrandingStatus) vetBrandingStatus.textContent = `Mascota aplicada en vista previa: ${label}`;
     });
     vetSilhouetteGrid.appendChild(btn);
   });
+}
+
+function playStudioBoxReveal(saved) {
+  const overlay = document.getElementById('vet-studio-box-overlay');
+  const card = document.getElementById('vet-studio-box-card');
+  const phone = document.getElementById('vet-studio-phone');
+  const titleEl = document.getElementById('vet-studio-box-title');
+  const urlEl = document.getElementById('vet-studio-box-url');
+  const qrEl = document.getElementById('vet-studio-box-qr');
+  if (!overlay || !card) return;
+
+  const slug = saved.slug || activeVetSlug || 'dra-daniela-alcazar';
+  const portalUrl = `${window.location.origin}${window.location.pathname}?vet=${encodeURIComponent(slug)}&view=client`;
+  const docName = saved.nombre_fantasia ? saved.nombre_fantasia.split('-')[0].trim() : slug;
+
+  if (titleEl) titleEl.textContent = `¡Portal de ${docName} publicado!`;
+  if (urlEl) {
+    urlEl.textContent = portalUrl;
+    urlEl.dataset.fullUrl = portalUrl;
+  }
+  if (qrEl) {
+    qrEl.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=6&data=${encodeURIComponent(portalUrl)}`;
+    qrEl.onerror = () => {
+      qrEl.style.display = 'none';
+    };
+    qrEl.style.display = 'block';
+  }
+
+  overlay.classList.remove('hidden');
+  const tl = gsap.timeline();
+  if (phone) tl.to(phone, { scale: 0.86, opacity: 0.2, duration: 0.26, ease: 'power2.in' });
+  tl.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22 }, '<0.08')
+    .fromTo(card, { scale: 0.72, y: 24, opacity: 0 }, { scale: 1, y: 0, opacity: 1, duration: 0.42, ease: 'back.out(1.6)' }, '<');
+}
+
+function closeStudioBoxReveal() {
+  const overlay = document.getElementById('vet-studio-box-overlay');
+  const phone = document.getElementById('vet-studio-phone');
+  if (!overlay) return;
+  gsap.to(overlay, {
+    opacity: 0,
+    duration: 0.2,
+    onComplete: () => overlay.classList.add('hidden'),
+  });
+  if (phone) {
+    gsap.to(phone, { scale: 1, opacity: 1, duration: 0.34, ease: 'back.out(1.4)' });
+  }
 }
 
 async function loadVetBrandingForConfig() {
@@ -286,10 +520,14 @@ async function loadVetBrandingForConfig() {
       return;
     }
     currentVetBrandData = await res.json();
-    selectedPaletteKey = currentVetBrandData.tema_paleta || 'bosque-clinico';
+    selectedPaletteKey = currentVetBrandData.tema_paleta && VET_PALETTES[currentVetBrandData.tema_paleta]
+      ? currentVetBrandData.tema_paleta
+      : 'bosque-clinico';
     selectedSilhouette = currentVetBrandData.mascota_silueta || 'gato';
+    closeStudioBoxReveal();
     renderVetPaletteGrid();
     renderVetSilhouetteGrid();
+    updateVetBrandingPreview();
     if (vetBrandingStatus) vetBrandingStatus.textContent = `Marca cargada: ${currentVetBrandData.nombre_fantasia || slug}`;
   } catch (err) {
     console.warn('[Vet Branding] Error cargando:', err);
@@ -304,12 +542,14 @@ async function saveVetBranding() {
   }
   const payload = {};
   if (selectedPaletteKey) payload.tema_paleta = selectedPaletteKey;
-  if (selectedSilhouette) payload.mascota_silueta = selectedSilhoueta;
+  if (selectedSilhouette) payload.mascota_silueta = selectedSilhouette;
 
   const slug = currentVetBrandData.slug;
   try {
-    btnVetSaveBranding.disabled = true;
-    btnVetSaveBranding.textContent = '⏳ Guardando...';
+    if (btnVetSaveBranding) {
+      btnVetSaveBranding.disabled = true;
+      btnVetSaveBranding.textContent = '📦 Empacando y guardando...';
+    }
     const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/branding/${encodeURIComponent(slug)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -321,55 +561,123 @@ async function saveVetBranding() {
     }
     const saved = await res.json();
     currentVetBrandData = saved;
-    // Aplicar paleta inmediatamente en :root
-    applyPaletteToRoot(saved.tema_paleta, saved);
-    // Refrescar caché local
+    activeBranding = { ...(activeBranding || {}), ...saved };
+    const savedPal = VET_PALETTES[saved.tema_paleta] || VET_PALETTES[selectedPaletteKey];
+    if (savedPal) {
+      document.documentElement.style.setProperty('--teal-primary', savedPal.primary);
+      document.documentElement.style.setProperty('--teal-hover', savedPal.hover);
+      document.documentElement.style.setProperty('--daniela-magenta', savedPal.primary);
+    }
+    applyPaletteToRoot(saved.tema_paleta || selectedPaletteKey, saved);
+    setPetMascotSpecies(saved.mascota_silueta || selectedSilhouette || 'gato');
+    setPetMascotState('happy');
     try {
       const cacheKey = `covet_brand_cache:${saved.slug}`;
       const prev = localStorage.getItem(cacheKey);
       const prevObj = prev ? JSON.parse(prev) : {};
       localStorage.setItem(cacheKey, JSON.stringify({
         ...prevObj,
-        color_primario: saved.color_primario,
-        color_secundario: saved.color_secundario,
-        mascota_silueta: saved.mascota_silueta,
-        tema_paleta: saved.tema_paleta,
-        nombre_fantasia: saved.nombre_fantasia,
+        color_primario: (savedPal && savedPal.primary) || saved.color_primario,
+        color_secundario: (savedPal && savedPal.hover) || saved.color_secundario,
+        tema_paleta: saved.tema_paleta || selectedPaletteKey,
+        mascota_silueta: saved.mascota_silueta || selectedSilhouette,
+        nombre_fantasia: saved.nombre_fantasia || prevObj.nombre_fantasia,
       }));
     } catch (_) {}
-    if (vetBrandingStatus) vetBrandingStatus.textContent = '✓ Guardado en BD y aplicado en vivo.';
-    showToast('Identidad visual guardada y aplicada al portal del tutor.', 'success');
+
+    if (vetBrandingStatus) vetBrandingStatus.textContent = `✓ Guardado y publicado (${saved.tema_paleta} · ${saved.mascota_silueta})`;
+    playStudioBoxReveal(saved);
+    if (typeof showToast === 'function') showToast('¡Portal empacado y guardado correctamente!', 'success');
   } catch (err) {
     console.error('[Vet Branding] Error guardando:', err);
-    if (vetBrandingStatus) vetBrandingStatus.textContent = 'Error al guardar.';
-    showToast('No se pudo guardar la identidad visual: ' + err.message, 'error');
+    if (vetBrandingStatus) vetBrandingStatus.textContent = `Error al guardar: ${err.message}`;
+    if (typeof showToast === 'function') showToast(`No se pudo guardar: ${err.message}`, 'error');
   } finally {
-    btnVetSaveBranding.disabled = false;
-    btnVetSaveBranding.textContent = '💾 Guardar Identidad en BD';
+    if (btnVetSaveBranding) {
+      btnVetSaveBranding.disabled = false;
+      btnVetSaveBranding.textContent = '📦 Empacar y Publicar Portal';
+    }
   }
 }
 
 function initVetBrandingConfig() {
-  if (!vetBrandingPanel || !getVetToken()) {
-    if (vetBrandingPanel) vetBrandingPanel.style.display = 'none';
+  if (!vetBrandingPanel) return;
+  if (typeof isVetUnlocked === 'function' && !isVetUnlocked()) {
+    vetBrandingPanel.style.display = 'none';
     return;
   }
-  // Mostrar panel solo si hay sesión médica activa
   vetBrandingPanel.style.display = 'block';
   renderVetPaletteGrid();
   renderVetSilhouetteGrid();
   loadVetBrandingForConfig();
+  initStudioDesktopCursor();
+
+  if (vetBrandingPanel.dataset.studioBound === '1') return;
+  vetBrandingPanel.dataset.studioBound = '1';
 
   if (btnVetSaveBranding) btnVetSaveBranding.addEventListener('click', saveVetBranding);
   if (btnVetLoadBranding) btnVetLoadBranding.addEventListener('click', loadVetBrandingForConfig);
-  if (btnCloseVetBranding) btnCloseVetBranding.addEventListener('click', () => {
-    vetBrandingPanel.style.display = 'none';
+  if (btnCloseVetBranding) {
+    btnCloseVetBranding.addEventListener('click', () => {
+      vetBrandingPanel.style.display = 'none';
+    });
+  }
+
+  const openPortalFn = () => {
+    const slug = (currentVetBrandData && currentVetBrandData.slug) || activeVetSlug || 'dra-daniela-alcazar';
+    window.open(`${window.location.origin}${window.location.pathname}?vet=${encodeURIComponent(slug)}&view=client`, '_blank');
+  };
+  const btnVetOpenClient = document.getElementById('btn-vet-open-client-preview');
+  if (btnVetOpenClient) btnVetOpenClient.addEventListener('click', openPortalFn);
+  const btnBoxOpen = document.getElementById('btn-vet-studio-open-portal');
+  if (btnBoxOpen) btnBoxOpen.addEventListener('click', openPortalFn);
+
+  const btnReopen = document.getElementById('btn-vet-studio-reopen');
+  if (btnReopen) btnReopen.addEventListener('click', closeStudioBoxReveal);
+
+  const btnCopyUrl = document.getElementById('btn-vet-studio-copy-url');
+  if (btnCopyUrl) {
+    btnCopyUrl.addEventListener('click', async () => {
+      const urlEl = document.getElementById('vet-studio-box-url');
+      const fullUrl = urlEl?.dataset?.fullUrl || urlEl?.textContent || '';
+      if (!fullUrl) return;
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        btnCopyUrl.textContent = '✓ Copiado';
+        setTimeout(() => { btnCopyUrl.textContent = '📋 Copiar'; }, 1800);
+        if (typeof showToast === 'function') showToast('Link del portal copiado al portapapeles.', 'success');
+      } catch (_) {
+        if (typeof showToast === 'function') showToast('Copia manualmente el link mostrado.', 'info');
+      }
+    });
+  }
+
+  // Toggles de vista previa en el celular
+  vetBrandingPanel.querySelectorAll('.vet-studio-toggle').forEach((toggleBtn) => {
+    toggleBtn.addEventListener('click', () => {
+      const isOn = toggleBtn.classList.toggle('active');
+      const dot = toggleBtn.querySelector('.vet-toggle-dot');
+      if (dot) dot.textContent = isOn ? 'ON' : 'OFF';
+      const target = toggleBtn.dataset.target;
+      const el = target === 'mem'
+        ? document.getElementById('vet-studio-phone-mem-pill')
+        : document.getElementById('vet-studio-phone-badge-247');
+      if (el) {
+        if (isOn) {
+          el.style.display = '';
+          gsap.fromTo(el, { scale: 0.65, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.28, ease: 'back.out(1.8)' });
+        } else {
+          gsap.to(el, { scale: 0.75, opacity: 0, duration: 0.16, onComplete: () => { el.style.display = 'none'; } });
+        }
+      }
+    });
   });
 }
 
 // ========================================================
 // 1. ESTADO GLOBAL DE LA APLICACIÓN
 // ========================================================
+let realtimeSyncStarted = false;
 let currentTaskId = null;
 let activeTriageData = null;
 let activeTriageCitaId = null;
@@ -380,6 +688,7 @@ let holdSecondsLeft = 15 * 60; // 15 minutos
 let selectedModalidad = 'TELEMEDICINA';
 let selectedHorario = 'INMEDIATA';
 let selectedPrecio = 15000;
+let preferredModalityChoice = null;
 
 // Grabación de Audio para Dictado SOAP (Veterinario)
 let mediaRecorder = null;
@@ -515,7 +824,7 @@ async function retryUploadOfflineAudios() {
       }
     } catch (err) {
       console.warn('[IndexedDB] Reintento fallido para audio:', item.id, err);
-      showToast('Aún sin conexión al servidor Hetzner. El audio sigue seguro en tu dispositivo.', 'warning');
+      showToast('Aún sin conexión al servidor. El audio sigue seguro en tu dispositivo.', 'warning');
       break;
     }
   }
@@ -552,25 +861,49 @@ const btnOpenPrivacyModal = document.getElementById('btn-open-privacy-modal');
 const btnClosePrivacyModal = document.getElementById('btn-close-privacy-modal');
 const btnUnderstandPrivacy = document.getElementById('btn-understand-privacy');
 
-// Configuración inicial de tema para veterinario
-let savedVetTheme = localStorage.getItem('covet-vet-theme') || 'clinical-light';
+// Configuración inicial de tema global (Tutor, Médico y SuperAdmin)
+function getSavedAppTheme() {
+  return localStorage.getItem('covet-theme') || localStorage.getItem('covet-vet-theme') || 'clinical-light';
+}
+
+let savedVetTheme = getSavedAppTheme();
 
 function updateThemeIcon(theme) {
+  const isDark = theme === 'clinical-dark';
   if (themeToggleIcon) {
-    themeToggleIcon.textContent = theme === 'clinical-dark' ? '☀️' : '🌙';
+    themeToggleIcon.textContent = isDark ? '☀️' : '🌙';
+  }
+  const labelEl = document.getElementById('theme-toggle-label');
+  if (labelEl) {
+    labelEl.textContent = isDark ? 'Modo claro' : 'Modo oscuro';
   }
 }
 
-// Alternador de tema (Solo operativo y visible en Modo Veterinario)
+function applyAppTheme(theme) {
+  const normalized = theme === 'clinical-dark' ? 'clinical-dark' : 'clinical-light';
+  savedVetTheme = normalized;
+  document.body.setAttribute('data-theme', normalized);
+  document.body.classList.toggle('theme-dark', normalized === 'clinical-dark');
+  document.body.classList.toggle('theme-light', normalized !== 'clinical-dark');
+  document.documentElement.setAttribute('data-boot-theme', normalized === 'clinical-dark' ? 'dark' : 'light');
+  try {
+    localStorage.setItem('covet-theme', normalized);
+    localStorage.setItem('covet-vet-theme', normalized);
+  } catch (_) {}
+  updateThemeIcon(normalized);
+  if (btnThemeToggle) {
+    btnThemeToggle.classList.remove('hidden');
+    btnThemeToggle.style.display = 'inline-flex';
+  }
+}
+
+applyAppTheme(savedVetTheme);
+
 if (btnThemeToggle) {
   btnThemeToggle.addEventListener('click', () => {
-    const currentTheme = document.body.getAttribute('data-theme') || 'clinical-light';
+    const currentTheme = document.body.getAttribute('data-theme') || getSavedAppTheme();
     const newTheme = currentTheme === 'clinical-light' ? 'clinical-dark' : 'clinical-light';
-    
-    document.body.setAttribute('data-theme', newTheme);
-    document.body.className = newTheme === 'clinical-dark' ? 'theme-dark' : 'theme-light';
-    localStorage.setItem('covet-vet-theme', newTheme);
-    updateThemeIcon(newTheme);
+    applyAppTheme(newTheme);
   });
 }
 
@@ -595,7 +928,13 @@ function unlockVetSession(authData = null) {
   document.documentElement.style.setProperty('--teal-primary', authData.color_primario || '#E91E63');
   document.documentElement.style.setProperty('--teal-hover', '#C2185B');
   if (modalVetPin) modalVetPin.classList.add('hidden');
-  activateVetView();
+  const vetName = (authData.profesional || document.getElementById('client-header-brand-title')?.textContent || 'Doctor/a').trim();
+  const vetSpecies = (activeBranding && activeBranding.mascota_silueta) || selectedSilhouette || 'gato';
+  showVetWelcomeSplash({
+    species: vetSpecies,
+    doctorName: vetName,
+    onComplete: () => activateVetView(),
+  });
 }
 
 async function handleExclusiveVetLogin() {
@@ -698,14 +1037,14 @@ if (formAdminAuth) {
 }
 
 if (btnAdminAuthBack) {
-  btnAdminAuthBack.addEventListener('click', () => {
+  btnAdminAuthBack?.addEventListener('click', () => {
     if (modalAdminAuth) modalAdminAuth.classList.add('hidden');
     switchMainMode('client');
   });
 }
 
 if (btnLoginBackClient) {
-  btnLoginBackClient.addEventListener('click', () => {
+  btnLoginBackClient?.addEventListener('click', () => {
     if (modalVetPin) modalVetPin.classList.add('hidden');
     switchMainMode('client');
   });
@@ -762,8 +1101,7 @@ function switchMainMode(mode) {
 
     // 3. Regla 1: Forzar data-theme="clinical-light" (blanco médico impecable)
     document.body.setAttribute('data-active-view', 'client');
-    document.body.setAttribute('data-theme', 'clinical-light');
-    document.body.className = 'theme-light';
+    applyAppTheme(getSavedAppTheme());
 
     // 4. Actualizar URL sin recargar
     try {
@@ -820,8 +1158,7 @@ function switchMainMode(mode) {
     viewVet.classList.remove('active');
 
     document.body.setAttribute('data-active-view', 'admin');
-    document.body.setAttribute('data-theme', 'clinical-light');
-    document.body.className = 'theme-light';
+    applyAppTheme(getSavedAppTheme());
 
     try {
       window.history.replaceState({}, '', buildQueryWithVet('admin'));
@@ -857,8 +1194,7 @@ function activateVetView() {
   // Restaurar tema veterinario (Claro u Oscuro según preferencia)
   document.body.setAttribute('data-active-view', 'vet');
   savedVetTheme = localStorage.getItem('covet-vet-theme') || 'clinical-light';
-  document.body.setAttribute('data-theme', savedVetTheme);
-  document.body.className = savedVetTheme === 'clinical-dark' ? 'theme-dark' : 'theme-light';
+  applyAppTheme(getSavedAppTheme());
   updateThemeIcon(savedVetTheme);
 
   // Actualizar título del panel con identidad de la Dra. Daniela Alcázar
@@ -897,7 +1233,7 @@ function activateVetView() {
 if (btnModeClient) btnModeClient.addEventListener('click', () => switchMainMode('client'));
 if (btnModeVet) btnModeVet.addEventListener('click', () => switchMainMode('vet'));
 if (btnModeAdmin) btnModeAdmin.addEventListener('click', () => switchMainMode('admin'));
-if (btnAccessVet) btnAccessVet.addEventListener('click', () => switchMainMode('vet'));
+if (btnAccessVet) btnAccessVet?.addEventListener('click', () => switchMainMode('vet'));
 
 // Eventos de Modal de Privacidad Ley 21.719
 if (btnOpenPrivacyModal) {
@@ -992,11 +1328,17 @@ if (formClientSupport) {
 // Detección de Parámetro URL (?view=admin, ?view=vet, ?view=login o ?view=client)
 const initialUrlParams = new URLSearchParams(window.location.search);
 const queryView = initialUrlParams.get('view');
-let initialView = 'client';
-if (queryView === 'admin') initialView = 'admin';
-else if (queryView === 'vet') initialView = 'vet';
-else if (queryView === 'login') initialView = 'login';
-switchMainMode(initialView);
+const queryVet = initialUrlParams.get('vet');
+if (!queryView && !queryVet) {
+  try { lenis.stop(); } catch (_) {}
+  initCovetLanding({ apiBase: API_BASE });
+} else {
+  let initialView = 'client';
+  if (queryView === 'admin') initialView = 'admin';
+  else if (queryView === 'vet') initialView = 'vet';
+  else if (queryView === 'login') initialView = 'login';
+  switchMainMode(initialView);
+}
 
 
 // ========================================================
@@ -1012,7 +1354,81 @@ const btnClientSend = document.getElementById('btn-client-send');
 const demoChips = document.querySelectorAll('.intent-chip');
 
 const clientEvaluatingCard = document.getElementById('client-evaluating-card');
+const clientSplitLanding = document.getElementById('client-split-landing');
+const clientCompanionBar = document.getElementById('client-companion-bar');
+const clientCompanionMascot = document.getElementById('client-companion-mascot');
+const clientCompanionText = document.getElementById('client-companion-text');
+const clientModalityStage = document.getElementById('client-modality-stage');
+const btnChooseModalityDom = document.getElementById('btn-choose-modality-domicilio');
+const btnChooseModalityTele = document.getElementById('btn-choose-modality-telemedicina');
+const btnModalityBack = document.getElementById('btn-modality-back');
 const clientTriageStage = document.getElementById('client-triage-stage');
+
+function syncCompanionBar(visible, message = '') {
+  if (!clientCompanionBar) return;
+  clientCompanionBar.classList.toggle('hidden', !visible);
+  if (visible) {
+    const sp = (activeBranding && activeBranding.mascota_silueta) || selectedSilhouette || 'gato';
+    if (clientCompanionMascot && !clientCompanionMascot.firstElementChild) {
+      mountCompanionMascot(clientCompanionMascot, sp);
+    }
+    const _compPal = (activeBranding && activeBranding.tema_paleta && VET_PALETTES[activeBranding.tema_paleta]) ? VET_PALETTES[activeBranding.tema_paleta] : null;
+    recolorClientMascots(sp, (_compPal && _compPal.primary) || (activeBranding && activeBranding.color_primario));
+    if (clientCompanionText && message) clientCompanionText.textContent = message;
+  }
+}
+
+function renderModalityStage(data) {
+  if (!clientModalityStage) return;
+  const urgency = data.urgency_level || 'LOW';
+  const pricing = data.pricing || {
+    telemedicina: 15000,
+    domicilio_urgencia: 35000,
+    domicilio_programado: 25000,
+  };
+  const domPrice = urgency === 'HIGH' ? (pricing.domicilio_urgencia || 35000) : (pricing.domicilio_programado || 25000);
+  const telePrice = pricing.telemedicina || 15000;
+
+  const summaryEl = document.getElementById('modality-intent-summary');
+  const urgPill = document.getElementById('modality-urgency-pill');
+  const domPriceEl = document.getElementById('modality-price-domicilio');
+  const telePriceEl = document.getElementById('modality-price-telemedicina');
+  const domBadgeEl = document.getElementById('modality-badge-domicilio');
+  const teleBadgeEl = document.getElementById('modality-badge-telemedicina');
+
+  if (summaryEl) {
+    summaryEl.textContent = data.motivo_resumido
+      ? `Entendido: "${data.motivo_resumido}". Elige cómo prefieres continuar:`
+      : 'Selecciona una modalidad para continuar con tus datos y horario.';
+  }
+  if (urgPill) {
+    urgPill.className = 'modality-urgency-pill';
+    if (urgency === 'HIGH') {
+      urgPill.classList.add('is-high');
+      urgPill.textContent = data.urgency_badge || '🚨 Prioridad Alta';
+    } else if (urgency === 'MEDIUM') {
+      urgPill.classList.add('is-medium');
+      urgPill.textContent = data.urgency_badge || '⚠️ Prioridad Moderada';
+    } else {
+      urgPill.textContent = data.urgency_badge || 'Consulta Programada';
+    }
+  }
+  if (domPriceEl) domPriceEl.textContent = `$${Number(domPrice).toLocaleString('es-CL')} CLP`;
+  if (telePriceEl) telePriceEl.textContent = `$${Number(telePrice).toLocaleString('es-CL')} CLP`;
+  if (domBadgeEl) domBadgeEl.textContent = urgency === 'HIGH' ? '🚑 URGENCIA EN TERRENO' : '🏠 ATENCIÓN EN CASA';
+  if (teleBadgeEl) teleBadgeEl.textContent = urgency === 'HIGH' ? '⚡ RECOMENDADO · < 10 MIN' : '💻 VIDEOCONSULTA ONLINE';
+}
+
+function handleModalitySelection(choice) {
+  preferredModalityChoice = choice;
+  if (!activeTriageData) return;
+  renderTriageStage(activeTriageData);
+  navigateClientStage('triage');
+}
+
+if (btnChooseModalityDom) btnChooseModalityDom.addEventListener('click', () => handleModalitySelection('DOMICILIO'));
+if (btnChooseModalityTele) btnChooseModalityTele.addEventListener('click', () => handleModalitySelection('TELEMEDICINA'));
+if (btnModalityBack) btnModalityBack.addEventListener('click', () => navigateClientStage('intent'));
 
 const triageHeaderBanner = document.getElementById('triage-header-banner');
 const triageUrgencyBadge = document.getElementById('triage-urgency-badge');
@@ -1161,17 +1577,27 @@ async function submitClientIntent(symptomsText) {
     return;
   }
 
-  // 1. Transición Visual: Ocultar pantalla inicial (Split) y mostrar Skeleton
+  // 1. Transición Visual: Ocultar pantalla inicial y mostrar Skeleton + Mascota mini arriba
+  preferredModalityChoice = null;
+  if (clientSplitLanding) clientSplitLanding.classList.add('hidden');
   clientIntentHero.classList.add('hidden');
   if (clientPricingSection) clientPricingSection.classList.add('hidden');
+  if (clientModalityStage) clientModalityStage.classList.add('hidden');
   clientEvaluatingCard.classList.remove('hidden');
   clientTriageStage.classList.add('hidden');
   clientHoldStage.classList.add('hidden');
   clientConfirmedStage.classList.add('hidden');
+  syncCompanionBar(true, 'Estoy analizando lo que me contaste...');
 
   try {
     const formData = new FormData();
     formData.append('texto', symptomsText);
+    const _slugIntent = activeVetSlug || new URLSearchParams(window.location.search).get('vet') || '';
+    if (_slugIntent) formData.append('clinica_slug', _slugIntent);
+    const _heroIaEl = document.getElementById('client-hero-consent-ia');
+    const _formIaEl = document.getElementById('client-consent-ia');
+    const _iaOptIn = Boolean((_heroIaEl && _heroIaEl.checked) || (_formIaEl && _formIaEl.checked));
+    formData.append('consentimiento_ia', _iaOptIn ? 'true' : 'false');
 
     const res = await fetch(`${API_BASE}/api/v1/covet/client-intent`, {
       method: 'POST',
@@ -1186,18 +1612,16 @@ async function submitClientIntent(symptomsText) {
     const data = await res.json();
     activeTriageData = data;
 
-    // 2. Renderizar Pantalla Dinámica de Triaje
-    renderTriageStage(data);
-
+    // 2. Pantalla 2 (4B): Elección limpia de Domicilio vs Telemedicina antes de llenar datos
+    renderModalityStage(data);
     clientEvaluatingCard.classList.add('hidden');
-    clientTriageStage.classList.remove('hidden');
+    navigateClientStage('modality');
 
   } catch (err) {
     console.error('Error al evaluar intención clínica:', err);
     showToast(`Error al evaluar síntomas: ${err.message}`, 'error');
     clientEvaluatingCard.classList.add('hidden');
-    clientIntentHero.classList.remove('hidden');
-    if (clientPricingSection) clientPricingSection.classList.remove('hidden');
+    navigateClientStage('intent');
   }
 }
 
@@ -1298,21 +1722,21 @@ function renderHybridScheduleSelector(data) {
   hybridScheduleContainer.innerHTML = '';
 
   if (urgency === 'HIGH') {
-    // Caso de Urgencia HIGH: 2 Tarjetas Destacadas
-    selectedModalidad = 'TELEMEDICINA';
-    selectedHorario = 'INMEDIATA';
-    selectedPrecio = pricing.telemedicina || 15000;
+    const preferDom = preferredModalityChoice === 'DOMICILIO';
+    selectedModalidad = preferDom ? 'DOMICILIO' : 'TELEMEDICINA';
+    selectedHorario = preferDom ? 'PRIMER_CUPO_HOY' : 'INMEDIATA';
+    selectedPrecio = preferDom ? (pricing.domicilio_urgencia || 35000) : (pricing.telemedicina || 15000);
 
     hybridScheduleContainer.innerHTML = `
       <div class="urgent-schedule-grid">
-        <div class="urgent-option-card featured selected" data-modalidad="TELEMEDICINA" data-horario="INMEDIATA" data-precio="${pricing.telemedicina}">
+        <div class="urgent-option-card featured ${!preferDom ? 'selected' : ''}" data-modalidad="TELEMEDICINA" data-horario="INMEDIATA" data-precio="${pricing.telemedicina}">
           <span class="card-top-badge">⚡ MÁXIMA PRIORIDAD</span>
           <h4 class="urgent-card-title">Telemedicina de Urgencia Inmediata</h4>
           <p class="urgent-card-desc">Conexión con médico veterinario en menos de 10 minutos para contención, triaje visual y primeros auxilios asistidos.</p>
           <div class="urgent-card-price">$${Number(pricing.telemedicina).toLocaleString('es-CL')} CLP</div>
         </div>
 
-        <div class="urgent-option-card" data-modalidad="DOMICILIO" data-horario="PRIMER_CUPO_HOY" data-precio="${pricing.domicilio_urgencia}">
+        <div class="urgent-option-card ${preferDom ? 'selected' : ''}" data-modalidad="DOMICILIO" data-horario="PRIMER_CUPO_HOY" data-precio="${pricing.domicilio_urgencia}">
           <span class="card-top-badge">🚑 ATENCIÓN EN TERRENO</span>
           <h4 class="urgent-card-title">Primer cupo de Visita de Urgencia Hoy</h4>
           <p class="urgent-card-desc">Desplazamiento médico prioritario a tu domicilio con equipamiento de soporte clínico.</p>
@@ -1342,11 +1766,11 @@ function renderHybridScheduleSelector(data) {
     const rawIntent = (clientIntentInput && clientIntentInput.value ? clientIntentInput.value : '').toLowerCase();
     const wantsTelemed = rawIntent.includes('telemedicina') || rawIntent.includes('online') || rawIntent.includes('video');
     const wantsDomicilio = !wantsTelemed && (rawIntent.includes('domicilio') || rawIntent.includes('casa') || rawIntent.includes('visita'));
-    const preselectedModality = wantsTelemed ? 'TELEMEDICINA' : (wantsDomicilio ? 'DOMICILIO' : null);
+    const preselectedModality = preferredModalityChoice || (wantsTelemed ? 'TELEMEDICINA' : (wantsDomicilio ? 'DOMICILIO' : null));
 
-    selectedModalidad = wantsTelemed ? 'TELEMEDICINA' : 'DOMICILIO';
+    selectedModalidad = preselectedModality || 'DOMICILIO';
     selectedHorario = slots[0];
-    selectedPrecio = wantsTelemed ? (pricing.telemedicina || 15000) : (pricing.domicilio_programado || 25000);
+    selectedPrecio = selectedModalidad === 'TELEMEDICINA' ? (pricing.telemedicina || 15000) : (pricing.domicilio_programado || 25000);
 
     const doctorDisplay = escapeHtml(
       activeBranding && activeBranding.nombre_fantasia
@@ -1611,7 +2035,7 @@ function renderHoldStage(result, payload) {
 
   const brandDoctorName = (activeBranding && activeBranding.nombre_fantasia)
     ? activeBranding.nombre_fantasia.split('-')[0].trim()
-    : 'Dra. Daniela Alcázar';
+    : 'tu veterinaria';
   const rawWaContact = (activeBranding && activeBranding.whatsapp_contacto)
     ? activeBranding.whatsapp_contacto.replace(/[^0-9]/g, '')
     : '56994128890';
@@ -1674,7 +2098,7 @@ btnCovetConfirm.addEventListener('click', async () => {
   if (!activeTriageCitaId) return;
 
   btnCovetConfirm.disabled = true;
-  btnConfirmPayText.textContent = 'Confirmando reserva en PostgreSQL...';
+  btnConfirmPayText.textContent = 'Confirmando reserva...';
 
   try {
     const res = await fetch(`${API_BASE}/api/v1/covet/citas/${activeTriageCitaId}/confirm-payment`, {
@@ -1754,13 +2178,23 @@ function navigateClientStage(stageName) {
     clearInterval(holdTimerInterval);
   }
   clientEvaluatingCard.classList.add('hidden');
+  if (clientModalityStage) clientModalityStage.classList.toggle('hidden', stageName !== 'modality');
   clientTriageStage.classList.toggle('hidden', stageName !== 'triage');
   clientHoldStage.classList.toggle('hidden', stageName !== 'hold');
   clientConfirmedStage.classList.toggle('hidden', stageName !== 'confirmed');
 
   const isLanding = stageName === 'intent';
+  if (clientSplitLanding) clientSplitLanding.classList.toggle('hidden', !isLanding);
   clientIntentHero.classList.toggle('hidden', !isLanding);
-  if (clientPricingSection) clientPricingSection.classList.toggle('hidden', !isLanding);
+  if (clientPricingSection) clientPricingSection.classList.add('hidden');
+
+  const companionMessages = {
+    modality: 'Elige si prefieres atención a domicilio o por telemedicina.',
+    triage: 'Completa estos datos breves para reservar tu atención.',
+    hold: 'Tu cupo está reservado temporalmente. Confirma para finalizar.',
+    confirmed: '¡Listo! Ya coordinamos la atención para tu mascota.',
+  };
+  syncCompanionBar(!isLanding, companionMessages[stageName] || '');
 
   const viewTop = document.getElementById('view-client');
   if (viewTop) {
@@ -1774,7 +2208,7 @@ const btnHoldBack = document.getElementById('btn-hold-back');
 const stepGoTriageFromHold = document.getElementById('step-go-triage-from-hold');
 const stepGoIntentFromHold = document.getElementById('step-go-intent-from-hold');
 
-if (btnTriageBack) btnTriageBack.addEventListener('click', () => navigateClientStage('intent'));
+if (btnTriageBack) btnTriageBack.addEventListener('click', () => navigateClientStage(activeTriageData ? 'modality' : 'intent'));
 if (stepGoIntentFromTriage) stepGoIntentFromTriage.addEventListener('click', () => navigateClientStage('intent'));
 if (btnHoldBack) btnHoldBack.addEventListener('click', () => navigateClientStage('triage'));
 if (stepGoTriageFromHold) stepGoTriageFromHold.addEventListener('click', () => navigateClientStage('triage'));
@@ -2071,7 +2505,7 @@ async function uploadAudioAndPoll(audioFile) {
       formData.append('cita_id', citaContextVal);
     }
 
-    setStepActive(stepUpload, 'Subiendo audio al servidor Hetzner...', 25);
+    setStepActive(stepUpload, 'Subiendo audio al servidor seguro...', 25);
 
     const response = await vetFetch(`${API_BASE}/api/v1/covet/transcribe`, {
       method: 'POST',
@@ -2609,7 +3043,7 @@ formSoapReview.addEventListener('submit', async (e) => {
       throw new Error(errBody.detail || `HTTP ${res.status}`);
     }
     const resData = await res.json();
-    showToast(`Ficha de ${payload.paciente_nombre} confirmada en PostgreSQL (inmutable).`, 'success');
+    showToast(`Ficha de ${payload.paciente_nombre} confirmada en la ficha clínica (inmutable).`, 'success');
 
     // Actualizar estado si forma parte de grupo multi-paciente
     if (currentMultiPatientFiches && currentMultiPatientFiches.length > 0) {
@@ -2658,7 +3092,7 @@ formSoapReview.addEventListener('submit', async (e) => {
       } else if (resData.receta_wa_status === 'PENDING_24H_WINDOW') {
         modalSuccessSub.textContent = '📲 Ventana 24h cerrada en WhatsApp: muestra tu QR al tutor o envíala por tu WhatsApp ($0).' + emailSuffix;
       } else {
-        modalSuccessSub.textContent = 'La atención fue guardada en PostgreSQL.' + emailSuffix;
+        modalSuccessSub.textContent = 'La atención fue guardada en la ficha clínica.' + emailSuffix;
       }
     }
     const btnSuccessDownloadBinPdf = document.getElementById('btn-success-download-bin-pdf');
@@ -3144,7 +3578,6 @@ function handleRealtimeClinicalEvent(evt) {
   }
 }
 
-let realtimeSyncStarted = false;
 function initCollaborativeRealtimeSync() {
   if (!isVetUnlocked() || realtimeSyncStarted) return;
   realtimeSyncStarted = true;
@@ -3231,7 +3664,7 @@ if (appointmentForm) {
       });
       if (!citaRes.ok) throw new Error('Error al agendar cita');
 
-      showToast('Cita guardada en PostgreSQL', 'success');
+      showToast('Cita guardada correctamente', 'success');
       appointmentForm.reset();
       loadAppointmentsData();
     if (typeof loadClinicalRemindersList === 'function') {
@@ -3252,7 +3685,7 @@ if (btnRefresh) {
       loadClinicalRemindersList();
     }
     checkHealth();
-    showToast('Agenda sincronizada con PostgreSQL', 'info');
+    showToast('Agenda sincronizada', 'info');
   });
 }
 
@@ -3342,7 +3775,7 @@ async function loadFichesHistory() {
   if (!fichesHistoryList || !isVetUnlocked()) return;
 
   fichesHistoryList.innerHTML = `
-    <div class="skeleton-stack" aria-busy="true" aria-label="Consultando fichas en PostgreSQL">
+    <div class="skeleton-stack" aria-busy="true" aria-label="Consultando historial clínico">
       <div class="skeleton-list-item"><div class="shimmer-bar" style="width: 42%; height: 18px;"></div><div class="shimmer-bar" style="width: 90%; height: 12px; margin-top: 10px;"></div><div class="shimmer-bar" style="width: 65%; height: 12px; margin-top: 6px;"></div></div>
       <div class="skeleton-list-item"><div class="shimmer-bar" style="width: 48%; height: 18px;"></div><div class="shimmer-bar" style="width: 85%; height: 12px; margin-top: 10px;"></div><div class="shimmer-bar" style="width: 60%; height: 12px; margin-top: 6px;"></div></div>
     </div>
@@ -4082,6 +4515,10 @@ async function loadAdminBrandingList() {
         if (saasMpResultBox) saasMpResultBox.classList.add('hidden');
         fillBrandPinInputs(b);
         if (b.color_primario) setSelectedBrandColor(b.color_primario);
+        const selPal = document.getElementById('brand-select-palette');
+        const selSil = document.getElementById('brand-select-silhouette');
+        if (selPal && b.tema_paleta) selPal.value = b.tema_paleta;
+        if (selSil && b.mascota_silueta) selSil.value = b.mascota_silueta;
 
         document.querySelectorAll('.branding-chip').forEach(c => c.classList.remove('active'));
         chip.classList.add('active');
@@ -4124,6 +4561,10 @@ async function handleLoadExistingBranding() {
     if (brandInputLogo) brandInputLogo.value = data.logo_url || '';
     fillBrandPinInputs(data);
     if (data.color_primario) setSelectedBrandColor(data.color_primario);
+    const selPal = document.getElementById('brand-select-palette');
+    const selSil = document.getElementById('brand-select-silhouette');
+    if (selPal && data.tema_paleta) selPal.value = data.tema_paleta;
+    if (selSil && data.mascota_silueta) selSil.value = data.mascota_silueta;
 
     updateBrandOutputDisplay(rawSlug, data);
     showToast(`✓ Datos de "${rawSlug}" cargados con éxito.`, 'success');
@@ -4171,8 +4612,10 @@ async function handleSaveBranding() {
     razon_social: (brandInputSpecialty ? brandInputSpecialty.value : '').trim() || null,
     rut_responsable: (brandInputRut ? brandInputRut.value : '').trim() || null,
     email_privacidad: (brandInputEmail ? brandInputEmail.value : '').trim() || null,
-    color_primario: primaryColor,
-    color_secundario: secondaryColor,
+    color_primario: (VET_PALETTES[document.getElementById('brand-select-palette')?.value]?.primary) || primaryColor,
+    color_secundario: (VET_PALETTES[document.getElementById('brand-select-palette')?.value]?.hover) || secondaryColor,
+    tema_paleta: document.getElementById('brand-select-palette')?.value || 'bosque-clinico',
+    mascota_silueta: document.getElementById('brand-select-silhouette')?.value || 'gato',
     logo_url: rawLogo.startsWith('https://') ? rawLogo : null,
     clinic_location: readBrandPinPayload('clinic'),
     emergency_location: readBrandPinPayload('emerg'),
@@ -4430,17 +4873,23 @@ async function initWhiteLabelBranding() {
 
     // Aplicar paleta curada + colores corporativos en :root (propagan a toda la UI sin ser pisados por body.theme-light)
     applyPaletteToRoot(data.tema_paleta || 'bosque-clinico', data);
+    setPetMascotSpecies(data.mascota_silueta || 'gato');
+    const _wlPal = (data.tema_paleta && VET_PALETTES[data.tema_paleta]) ? VET_PALETTES[data.tema_paleta] : null;
+    recolorClientMascots(data.mascota_silueta || 'gato', (_wlPal && _wlPal.primary) || data.color_primario);
 
-    // También asegurar los tokens legacy por si el CSS los referencia directamente
-    if (data.color_primario) {
-      document.documentElement.style.setProperty('--teal-primary', data.color_primario);
-      document.documentElement.style.setProperty('--teal-glow', `${data.color_primario}33`);
-      document.documentElement.style.setProperty('--daniela-magenta', data.color_primario);
-      document.documentElement.style.setProperty('--border-highlight', `${data.color_primario}55`);
+    // Sincronizar tokens legacy respetando la paleta curada activa (si existe)
+    const activePal = (data.tema_paleta && VET_PALETTES[data.tema_paleta]) ? VET_PALETTES[data.tema_paleta] : null;
+    const effectivePrimary = (activePal && activePal.primary) || data.color_primario;
+    const effectiveSecondary = (activePal && (activePal.secondary || activePal.hover)) || data.color_secundario;
+    if (effectivePrimary) {
+      document.documentElement.style.setProperty('--teal-primary', effectivePrimary);
+      document.documentElement.style.setProperty('--teal-glow', `${effectivePrimary}33`);
+      document.documentElement.style.setProperty('--daniela-magenta', effectivePrimary);
+      document.documentElement.style.setProperty('--border-highlight', `${effectivePrimary}55`);
     }
-    if (data.color_secundario) {
-      document.documentElement.style.setProperty('--teal-hover', data.color_secundario);
-      document.documentElement.style.setProperty('--daniela-magenta-dark', data.color_secundario);
+    if (effectiveSecondary) {
+      document.documentElement.style.setProperty('--teal-hover', effectiveSecondary);
+      document.documentElement.style.setProperty('--daniela-magenta-dark', effectiveSecondary);
     }
 
     const cleanDoctorName = data.nombre_fantasia
@@ -4451,9 +4900,10 @@ async function initWhiteLabelBranding() {
     document.querySelectorAll('.js-brand-doctor-name').forEach(el => {
       el.textContent = cleanDoctorName;
     });
+    setPetMascotDoctorName(cleanDoctorName);
 
     const mainHeading = document.getElementById('daniela-main-heading');
-    if (mainHeading && data.nombre_fantasia && !data.slug.includes('daniela')) {
+    if (mainHeading && data.nombre_fantasia) {
       mainHeading.textContent = `Orientación y Agenda en 45 segundos · ${cleanDoctorName}`;
     }
 
@@ -4474,14 +4924,16 @@ async function initWhiteLabelBranding() {
     }
 
     if (data.nombre_fantasia) {
-      document.title = `${cleanDoctorName} — Portal Clínico & Triaje IA`;
+      { if (!document.body.classList.contains('covet-landing-active') && new URLSearchParams(window.location.search).get('vet')) { document.title = `${cleanDoctorName} — Portal Clínico & Triaje IA`; } }
     }
 
     // Guardar caché visual instantáneo para evitar parpadeo (FOUC) en la próxima carga
     try {
       localStorage.setItem(`covet_brand_cache:${data.slug}`, JSON.stringify({
-        color_primario: data.color_primario,
-        color_secundario: data.color_secundario,
+        color_primario: effectivePrimary || data.color_primario,
+        color_secundario: effectiveSecondary || data.color_secundario,
+        tema_paleta: data.tema_paleta || 'bosque-clinico',
+        mascota_silueta: data.mascota_silueta || 'gato',
         nombre_fantasia: data.nombre_fantasia
       }));
     } catch (_) {}
@@ -4521,16 +4973,260 @@ const liveCarnetResults = document.getElementById('live-carnet-results');
 const vetMembershipsList = document.getElementById('vet-memberships-list');
 const btnRefreshMemberships = document.getElementById('btn-refresh-memberships');
 
-if (btnOpenSubscribeModal && modalSubscribeMembership) {
-  btnOpenSubscribeModal.addEventListener('click', () => {
-    modalSubscribeMembership.classList.remove('hidden');
-    if (formSubscribeMembership) formSubscribeMembership.classList.remove('hidden');
-    if (danielaSubscriptionSuccess) {
-      danielaSubscriptionSuccess.classList.add('hidden');
-      danielaSubscriptionSuccess.innerHTML = '';
+let carnetBuilderBound = false;
+let carnetDisplayedSavings = 0;
+
+function flyStampToCarnet(sourceEl, targetEl, labelText, onArrive) {
+  if (!sourceEl || !targetEl) {
+    if (typeof onArrive === 'function') onArrive();
+    return;
+  }
+  const sRect = sourceEl.getBoundingClientRect();
+  const tRect = targetEl.getBoundingClientRect();
+  const flyer = document.createElement('div');
+  flyer.className = 'carnet-stamp-flyer';
+  flyer.textContent = labelText;
+  document.body.appendChild(flyer);
+
+  const sx = sRect.left + sRect.width / 2;
+  const sy = sRect.top + sRect.height / 2;
+  const ex = tRect.left + tRect.width / 2;
+  const ey = tRect.top + tRect.height / 2;
+
+  gsap.set(flyer, { left: sx, top: sy, xPercent: -50, yPercent: -50, scale: 0.85, opacity: 1 });
+  const tl = gsap.timeline({
+    onComplete: () => {
+      flyer.remove();
+      if (typeof onArrive === 'function') onArrive();
+    },
+  });
+  tl.to(flyer, { left: (sx + ex) / 2, top: Math.min(sy, ey) - 38, scale: 1.12, duration: 0.18, ease: 'power2.out' })
+    .to(flyer, { left: ex, top: ey, scale: 0.72, opacity: 0.3, duration: 0.18, ease: 'power2.in' });
+}
+
+function setCarnetModalStep(step) {
+  const studioGrid = document.getElementById('carnet-studio-grid');
+  const step1Controls = document.getElementById('carnet-step1-controls');
+  const step2Bar = document.getElementById('carnet-step2-bar');
+  const isStep1 = step === 1;
+
+  if (studioGrid) studioGrid.classList.toggle('is-compact', !isStep1);
+  if (step1Controls) step1Controls.classList.toggle('hidden', !isStep1);
+  if (step2Bar) step2Bar.classList.toggle('hidden', isStep1);
+  if (formSubscribeMembership) formSubscribeMembership.classList.toggle('hidden', isStep1);
+}
+
+function updateCarnetLiveCard() {
+  const quickName = document.getElementById('carnet-quick-name');
+  const formName = document.getElementById('sub-paciente-nombre');
+  const speciesSelect = document.getElementById('sub-paciente-especie');
+  const petNameEl = document.getElementById('carnet-pet-name');
+  const petMetaEl = document.getElementById('carnet-pet-meta');
+  const avatarEl = document.getElementById('carnet-pet-avatar');
+  const clinicEl = document.getElementById('carnet-card-clinic');
+
+  const petName = (quickName && quickName.value.trim()) || (formName && formName.value.trim()) || 'Tu Mascota';
+  const species = (speciesSelect && speciesSelect.value) || 'Canino';
+  const spLower = species.toLowerCase();
+  const emojiMap = { canino: '🐶', felino: '🐱', conejo: '🐰', cuy: '🐹', erizo: '🦔' };
+  const species3DKey = spLower.includes('felin') ? 'gato' : (spLower.includes('canin') ? 'perro' : null);
+
+  if (petNameEl) petNameEl.textContent = petName;
+  if (petMetaEl) petMetaEl.textContent = `${species} · Plan Cuidado Continuo ($8.990/mes)`;
+  if (clinicEl && activeBranding && activeBranding.nombre_fantasia) {
+    clinicEl.textContent = activeBranding.nombre_fantasia.split('-')[0].trim();
+  }
+  if (avatarEl) {
+    const url3d = species3DKey ? get3DMascotUrl(species3DKey) : null;
+    if (url3d) {
+      avatarEl.innerHTML = `<img src="${url3d}" alt="${species}" class="carnet-avatar-3d" draggable="false" />`;
+    } else {
+      avatarEl.textContent = emojiMap[spLower] || '🐾';
     }
+  }
+  document.querySelectorAll('#carnet-species-pills .carnet-sp-pill').forEach((pill) => {
+    pill.classList.toggle('active', pill.dataset.species === species);
   });
 }
+
+function updateCarnetSavings({ animate = true } = {}) {
+  const btns = document.querySelectorAll('#carnet-stamp-buttons .carnet-stamp-btn');
+  const pill = document.getElementById('carnet-savings-pill');
+  const valEl = document.getElementById('carnet-savings-value');
+  let totalValue = 0;
+  let stampedCount = 0;
+  btns.forEach((b) => {
+    const stampKey = b.dataset.stamp;
+    const isActive = b.classList.contains('active');
+    if (isActive) {
+      totalValue += parseInt(b.dataset.value || '0', 10);
+      stampedCount += 1;
+    }
+    const slot = document.querySelector(`#carnet-stamps-bar .carnet-stamp-slot[data-stamp="${stampKey}"]`);
+    if (slot) slot.classList.toggle('stamped', isActive);
+  });
+
+  if (pill) {
+    pill.textContent = stampedCount === 4
+      ? '✓ 4/4 beneficios estampados'
+      : `${stampedCount}/4 sellos estampados`;
+  }
+  if (valEl) {
+    if (animate) {
+      const counter = { v: carnetDisplayedSavings };
+      gsap.to(counter, {
+        v: totalValue,
+        duration: 0.35,
+        ease: 'power2.out',
+        onUpdate: () => {
+          carnetDisplayedSavings = Math.round(counter.v);
+          valEl.textContent = `$${carnetDisplayedSavings.toLocaleString('es-CL')} CLP`;
+        },
+      });
+    } else {
+      carnetDisplayedSavings = totalValue;
+      valEl.textContent = `$${totalValue.toLocaleString('es-CL')} CLP`;
+    }
+  }
+}
+
+function initCarnetBuilder() {
+  const card = document.getElementById('carnet-live-card');
+  const statusEl = document.getElementById('carnet-card-status');
+  const folioEl = document.getElementById('carnet-pet-folio');
+  const quickName = document.getElementById('carnet-quick-name');
+  const formName = document.getElementById('sub-paciente-nombre');
+
+  if (card) card.classList.remove('is-laminated');
+  if (statusEl) statusEl.textContent = 'ARMANDO...';
+  if (folioEl) folioEl.textContent = 'FOLIO: PENDIENTE';
+  if (quickName && formName) quickName.value = formName.value || '';
+
+  document.querySelectorAll('#carnet-stamp-buttons .carnet-stamp-btn').forEach((b) => b.classList.remove('active'));
+  setCarnetModalStep(1);
+  updateCarnetLiveCard();
+  updateCarnetSavings({ animate: false });
+
+  if (carnetBuilderBound) return;
+  carnetBuilderBound = true;
+
+  const speciesSelect = document.getElementById('sub-paciente-especie');
+  if (quickName) {
+    quickName.addEventListener('input', () => {
+      if (formName) formName.value = quickName.value;
+      updateCarnetLiveCard();
+    });
+  }
+  if (formName) {
+    formName.addEventListener('input', () => {
+      if (quickName) quickName.value = formName.value;
+      updateCarnetLiveCard();
+    });
+  }
+  if (speciesSelect) {
+    speciesSelect.addEventListener('change', updateCarnetLiveCard);
+  }
+
+  document.querySelectorAll('#carnet-species-pills .carnet-sp-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      if (speciesSelect) speciesSelect.value = pill.dataset.species;
+      updateCarnetLiveCard();
+      const avatarEl = document.getElementById('carnet-pet-avatar');
+      if (avatarEl) gsap.fromTo(avatarEl, { scale: 0.72, rotate: -6 }, { scale: 1, rotate: 0, duration: 0.34, ease: 'back.out(2)' });
+    });
+  });
+
+  document.querySelectorAll('#carnet-stamp-buttons .carnet-stamp-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const willActivate = !btn.classList.contains('active');
+      const slot = document.querySelector(`#carnet-stamps-bar .carnet-stamp-slot[data-stamp="${btn.dataset.stamp}"]`);
+      if (willActivate) {
+        btn.classList.add('active');
+        flyStampToCarnet(btn, slot, btn.textContent.split('+')[0].trim(), () => {
+          updateCarnetSavings({ animate: true });
+          if (slot) gsap.fromTo(slot, { scale: 1.35, rotate: -6 }, { scale: 1, rotate: 0, duration: 0.34, ease: 'back.out(2)' });
+          if (card) gsap.fromTo(card, { scale: 0.97 }, { scale: 1, duration: 0.28, ease: 'elastic.out(1, 0.5)' });
+        });
+      } else {
+        btn.classList.remove('active');
+        updateCarnetSavings({ animate: true });
+      }
+    });
+  });
+
+  const btnStampAll = document.getElementById('btn-carnet-stamp-all');
+  if (btnStampAll) {
+    btnStampAll.addEventListener('click', () => {
+      const pending = Array.from(document.querySelectorAll('#carnet-stamp-buttons .carnet-stamp-btn:not(.active)'));
+      pending.forEach((btn, idx) => {
+        setTimeout(() => btn.click(), idx * 140);
+      });
+    });
+  }
+
+  const btnGoStep2 = document.getElementById('btn-carnet-go-step2');
+  if (btnGoStep2) {
+    btnGoStep2.addEventListener('click', () => {
+      const anyStamped = document.querySelector('#carnet-stamp-buttons .carnet-stamp-btn.active');
+      if (!anyStamped) {
+        document.querySelectorAll('#carnet-stamp-buttons .carnet-stamp-btn').forEach((b) => b.classList.add('active'));
+        updateCarnetSavings({ animate: true });
+      }
+      const sweep = document.getElementById('carnet-holo-sweep');
+      const statusElNow = document.getElementById('carnet-card-status');
+      if (statusElNow) statusElNow.textContent = 'LISTO PARA ACTIVAR';
+      if (sweep) {
+        gsap.fromTo(sweep, { xPercent: -130, opacity: 0.9 }, { xPercent: 220, opacity: 0, duration: 0.75, ease: 'power2.inOut' });
+      }
+      setCarnetModalStep(2);
+      const modalBody = modalSubscribeMembership?.querySelector('.modal-privacy-body');
+      if (modalBody) modalBody.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
+  const btnBackStep1 = document.getElementById('btn-carnet-back-step1');
+  if (btnBackStep1) {
+    btnBackStep1.addEventListener('click', () => setCarnetModalStep(1));
+  }
+}
+
+function playCarnetLaminationSuccess(data) {
+  const card = document.getElementById('carnet-live-card');
+  const sweep = document.getElementById('carnet-holo-sweep');
+  const statusEl = document.getElementById('carnet-card-status');
+  const folioEl = document.getElementById('carnet-pet-folio');
+  const step2Bar = document.getElementById('carnet-step2-bar');
+  const step1Controls = document.getElementById('carnet-step1-controls');
+  const studioGrid = document.getElementById('carnet-studio-grid');
+
+  if (studioGrid) studioGrid.classList.add('is-compact');
+  if (step1Controls) step1Controls.classList.add('hidden');
+  if (step2Bar) step2Bar.classList.add('hidden');
+  if (statusEl) statusEl.textContent = '✓ PLASTIFICADO 24/7';
+  if (folioEl && data && data.folio_membresia) folioEl.textContent = `FOLIO: ${data.folio_membresia}`;
+  if (card) {
+    card.classList.add('is-laminated');
+    gsap.fromTo(card, { scale: 0.95 }, { scale: 1.03, duration: 0.28, yoyo: true, repeat: 1, ease: 'power2.inOut' });
+  }
+  if (sweep) {
+    gsap.fromTo(sweep, { xPercent: -130, opacity: 0.95 }, { xPercent: 220, opacity: 0, duration: 0.95, ease: 'power2.inOut' });
+  }
+}
+
+function openSubscribeMembershipModal() {
+  if (!modalSubscribeMembership) return;
+  modalSubscribeMembership.classList.remove('hidden');
+  if (danielaSubscriptionSuccess) {
+    danielaSubscriptionSuccess.classList.add('hidden');
+    danielaSubscriptionSuccess.innerHTML = '';
+  }
+  initCarnetBuilder();
+  const modalBody = modalSubscribeMembership.querySelector('.modal-privacy-body');
+  if (modalBody) modalBody.scrollTop = 0;
+}
+if (btnOpenSubscribeModal) btnOpenSubscribeModal.addEventListener('click', openSubscribeMembershipModal);
+const btnFloatingSubscribeModal = document.getElementById('btn-floating-subscribe-modal');
+if (btnFloatingSubscribeModal) btnFloatingSubscribeModal.addEventListener('click', openSubscribeMembershipModal);
 
 if (btnCloseSubscribeModal && modalSubscribeMembership) {
   btnCloseSubscribeModal.addEventListener('click', () => {
@@ -4572,45 +5268,137 @@ if (formSubscribeMembership) {
       const data = await res.json();
       showToast(`¡Membresía Cuidado Continuo activada para ${data.paciente.nombre}!`, 'success');
 
+      const doctorName = (activeBranding && activeBranding.nombre_fantasia)
+        ? activeBranding.nombre_fantasia.split('-')[0].trim()
+        : 'tu Clínica Veterinaria';
+      const rawClinicPhone = (activeBranding && activeBranding.whatsapp_contacto)
+        ? String(activeBranding.whatsapp_contacto).replace(/\D/g, '')
+        : '';
+
+      const receiptPlainText =
+        `${doctorName} — Membresía Cuidado Continuo Activa\n` +
+        `Mascota: ${data.paciente.nombre} (${data.paciente.especie})\n` +
+        `Folio Oficial: ${data.folio_membresia}\n` +
+        `Tutor(a): ${data.tutor.nombre} (${data.tutor.telefono})\n` +
+        `Dirección: ${data.tutor.direccion || 'Por coordinar'}\n` +
+        `Próxima Vacuna: ${data.calendario_preventivo.proxima_vacuna}\n` +
+        `Próxima Desparasitación: ${data.calendario_preventivo.proxima_desparasitacion}`;
+
       const waMsg =
-        `💖 *Dra. Daniela Alcázar — Membresía Cuidado Continuo Activa*\n\n` +
-        `Hola Dra. Daniela, acabo de suscribir a mi mascota *${data.paciente.nombre}* (${data.paciente.especie}):\n` +
+        `🐾 *${doctorName} — Membresía Cuidado Continuo Activa*\n\n` +
+        `Hola ${doctorName}, acabo de suscribir a mi mascota *${data.paciente.nombre}* (${data.paciente.especie}):\n` +
         `• *Folio Membresía:* ${data.folio_membresia}\n` +
         `• *Tutor(a):* ${data.tutor.nombre} (${data.tutor.telefono})\n` +
         `• *Dirección:* ${data.tutor.direccion || 'Por coordinar'}\n` +
         `• *Próxima Vacuna:* ${data.calendario_preventivo.proxima_vacuna}\n` +
         `• *Próxima Desparasitación:* ${data.calendario_preventivo.proxima_desparasitacion}`;
 
-      const waLink = `https://wa.me/56994128890?text=${encodeURIComponent(waMsg)}`;
+      const waLink = rawClinicPhone ? `https://wa.me/${rawClinicPhone}?text=${encodeURIComponent(waMsg)}` : '';
 
+      playCarnetLaminationSuccess(data);
+      const stampControls = document.querySelector('#carnet-builder-wrap .carnet-stamps-controls');
+      if (stampControls) stampControls.classList.add('hidden');
       formSubscribeMembership.classList.add('hidden');
+
       if (danielaSubscriptionSuccess) {
         danielaSubscriptionSuccess.classList.remove('hidden');
         danielaSubscriptionSuccess.innerHTML = `
-          <div style="text-align: center; padding: 0.75rem 0.25rem;">
-            <div style="font-size: 2.3rem; margin-bottom: 0.35rem;">🎉</div>
-            <h4 style="font-size: 1.2rem; color: #0f172a; margin: 0 0 0.35rem 0;">
-              ¡${escapeHtml(data.paciente.nombre)} ya es parte de la Membresía Cuidado Continuo!
+          <div class="sub-success-wrap">
+            <div style="font-size: 2.1rem; margin-bottom: 0.25rem;">🎉</div>
+            <h4 style="font-size: 1.18rem; color: #0f172a; margin: 0 0 0.3rem 0;">
+              ¡${escapeHtml(data.paciente.nombre)} ya tiene su Carné Preventivo con ${escapeHtml(doctorName)}!
             </h4>
-            <p style="font-size: 0.86rem; color: #475569; margin: 0 0 0.85rem 0;">
-              Folio Oficial: <strong class="font-mono" style="color: #e91e63;">${escapeHtml(data.folio_membresia)}</strong> · Valor: <strong>$8.990/mes</strong>
+            <p style="font-size: 0.85rem; color: #475569; margin: 0 0 0.8rem 0;">
+              Folio Oficial: <strong class="font-mono" style="color: var(--teal-primary, #0D9488);">${escapeHtml(data.folio_membresia)}</strong> · Valor: <strong>$8.990/mes</strong>
             </p>
-            <div style="text-align: left; background: #fdf2f8; border: 1px solid rgba(233,30,99,0.28); border-radius: 12px; padding: 0.85rem 1rem; font-size: 0.84rem; margin-bottom: 1rem;">
+
+            <div class="sub-success-summary">
+              <div><strong>🏥 Clínica:</strong> ${escapeHtml(doctorName)}</div>
+              <div><strong>👤 Tutor(a):</strong> ${escapeHtml(data.tutor.nombre)} (${escapeHtml(data.tutor.telefono)})</div>
+              <div><strong>📍 Dirección:</strong> ${escapeHtml(data.tutor.direccion || 'Por coordinar')}</div>
               <div><strong>💉 Próxima Vacuna Anual:</strong> ${escapeHtml(data.calendario_preventivo.proxima_vacuna)}</div>
               <div><strong>💊 Próxima Desparasitación:</strong> ${escapeHtml(data.calendario_preventivo.proxima_desparasitacion)}</div>
               <div><strong>🏠 Consulta a Domicilio Gratis:</strong> 1 disponible este año</div>
               <div><strong>⚡ Descuento Urgencias/Extra:</strong> 20% OFF activo</div>
             </div>
-            <div style="display: flex; flex-direction: column; gap: 0.6rem;">
-              <a href="${waLink}" target="_blank" class="btn-subscribe-pet" style="text-decoration: none;">
-                <span>📲</span> Enviar Comprobante por WhatsApp a Dra. Daniela
-              </a>
+
+            <div class="sub-success-actions">
+              <button type="button" class="btn-sub-primary-web" id="btn-print-carnet-web">
+                🪪 Ver / Guardar Carné en PDF (Sin WhatsApp)
+              </button>
+              <button type="button" class="btn-sub-secondary-web" id="btn-copy-carnet-receipt">
+                📋 Copiar Folio y Comprobante
+              </button>
+              ${waLink ? `
+                <a href="${waLink}" target="_blank" rel="noopener" class="btn-sub-secondary-web" style="text-decoration: none;">
+                  📲 Enviar Comprobante por WhatsApp a ${escapeHtml(doctorName)} (Opcional)
+                </a>
+              ` : ''}
               <button type="button" class="btn-login-back-client" id="btn-done-subscribe">
                 Cerrar y Volver a la Página
               </button>
             </div>
           </div>
         `;
+
+        const btnCopy = document.getElementById('btn-copy-carnet-receipt');
+        if (btnCopy) {
+          btnCopy.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(receiptPlainText);
+              btnCopy.textContent = '✓ Comprobante copiado';
+              setTimeout(() => { btnCopy.textContent = '📋 Copiar Folio y Comprobante'; }, 1800);
+              showToast('Folio y comprobante copiados.', 'success');
+            } catch (_) {
+              showToast(`Folio: ${data.folio_membresia}`, 'info');
+            }
+          });
+        }
+
+        const btnPrint = document.getElementById('btn-print-carnet-web');
+        if (btnPrint) {
+          btnPrint.addEventListener('click', () => {
+            const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--teal-primary').trim() || '#0D9488';
+            const win = window.open('', '_blank', 'width=680,height=780');
+            if (!win) {
+              showToast('Permite ventanas emergentes para abrir el Carné imprimible.', 'warning');
+              return;
+            }
+            win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Carné 24/7 — ${escapeHtml(data.paciente.nombre)}</title>
+              <style>
+                body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:28px;margin:0}
+                .card{max-width:540px;margin:0 auto;background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 12px 30px rgba(15,23,42,.12);border:2px solid ${primaryColor}}
+                .head{background:${primaryColor};color:#fff;padding:20px 24px}
+                .head small{letter-spacing:.08em;font-weight:700;opacity:.85;display:block}
+                .head h1{margin:4px 0 0;font-size:22px}
+                .body{padding:20px 24px;line-height:1.65;font-size:14px}
+                .folio{display:inline-block;padding:6px 12px;border-radius:999px;background:${primaryColor}18;color:${primaryColor};font-family:monospace;font-weight:800;margin-bottom:12px}
+                .row{border-bottom:1px solid #e2e8f0;padding:8px 0}
+                .btns{text-align:center;margin-top:20px}
+                button{background:${primaryColor};color:#fff;border:none;padding:10px 20px;border-radius:10px;font-weight:700;cursor:pointer}
+                @media print{.btns{display:none} body{background:#fff;padding:0}}
+              </style></head><body>
+              <div class="card">
+                <div class="head">
+                  <small>CARNÉ PREVENTIVO 24/7 · ${escapeHtml(doctorName)}</small>
+                  <h1>🐾 ${escapeHtml(data.paciente.nombre)} (${escapeHtml(data.paciente.especie)})</h1>
+                </div>
+                <div class="body">
+                  <div class="folio">FOLIO: ${escapeHtml(data.folio_membresia)}</div>
+                  <div class="row"><strong>Tutor(a):</strong> ${escapeHtml(data.tutor.nombre)} · ${escapeHtml(data.tutor.telefono)}</div>
+                  <div class="row"><strong>Dirección:</strong> ${escapeHtml(data.tutor.direccion || 'Por coordinar')}</div>
+                  <div class="row"><strong>💉 Próxima Vacuna Anual:</strong> ${escapeHtml(data.calendario_preventivo.proxima_vacuna)}</div>
+                  <div class="row"><strong>💊 Próxima Desparasitación:</strong> ${escapeHtml(data.calendario_preventivo.proxima_desparasitacion)}</div>
+                  <div class="row"><strong>🏠 Beneficios activos:</strong> 1 Visita a Domicilio Gratis/año + 20% OFF en consultas extra</div>
+                  <div class="row"><strong>💳 Plan:</strong> Membresía Cuidado Continuo ($8.990 CLP/mes)</div>
+                </div>
+              </div>
+              <div class="btns"><button onclick="window.print()">🖨️ Imprimir o Guardar como PDF</button></div>
+              </body></html>`);
+            win.document.close();
+          });
+        }
+
         const btnDone = document.getElementById('btn-done-subscribe');
         if (btnDone) {
           btnDone.addEventListener('click', () => {
@@ -4956,7 +5744,7 @@ async function checkVetDPAStatus() {
     if (!res.ok) return;
     const data = await res.json();
     if (data.firmado) {
-      vetDpaLabel.textContent = '🛡️ Escudo DPA Activo';
+      vetDpaLabel.textContent = 'Escudo DPA Activo';
       if (btnVetDpaStatus) btnVetDpaStatus.style.borderColor = 'var(--emerald-500, #10B981)';
       if (btnDownloadDpaCert) {
         btnDownloadDpaCert.classList.remove('hidden');
@@ -5012,7 +5800,7 @@ if (formSignDpa) {
       const data = await res.json();
 
       showToast(`¡Escudo DPA suscrito con éxito! Folio: ${data.folio_dpa}`, 'success');
-      vetDpaLabel.textContent = '🛡️ Escudo DPA Activo';
+      vetDpaLabel.textContent = 'Escudo DPA Activo';
 
       if (btnDownloadDpaCert) {
         btnDownloadDpaCert.classList.remove('hidden');
@@ -5257,38 +6045,105 @@ async function loadEducacionTabData() {
 let cachedEduCards = [];
 let currentEduFilterSpecies = 'Todas';
 let currentEduFilterStatus = 'all';
+let currentEduSearch = '';
+let currentEduPage = 1;
+const EDU_PAGE_SIZE = 8;
 
 const eduCardsStatsEl = document.getElementById('edu-cards-stats');
 const btnApproveVisibleEdu = document.getElementById('btn-approve-visible-edu');
 const btnCancelEduEdit = document.getElementById('btn-cancel-edu-edit');
 const eduEditIdInput = document.getElementById('edu-card-edit-id');
 const btnSaveEduCard = document.getElementById('btn-save-edu-card');
+const btnToggleEduForm = document.getElementById('btn-toggle-edu-form');
+const eduSearchInput = document.getElementById('edu-search-input');
+const eduPaginationBar = document.getElementById('edu-pagination-bar');
 
-document.querySelectorAll('.edu-filter-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    currentEduFilterSpecies = btn.dataset.eduSpecies || 'Todas';
-    document.querySelectorAll('.edu-filter-btn').forEach(b => {
-      b.style.background = b === btn ? 'rgba(233,30,99,0.16)' : '';
-      b.style.color = b === btn ? '#e91e63' : '';
-      b.style.fontWeight = b === btn ? '700' : '';
-    });
+function setEduFormVisible(visible) {
+  if (!formEduCard) return;
+  formEduCard.classList.toggle('hidden', !visible);
+  if (btnToggleEduForm) {
+    btnToggleEduForm.textContent = visible ? '✕ Cerrar editor' : '➕ Nueva lámina';
+  }
+}
+
+if (btnToggleEduForm) {
+  btnToggleEduForm.addEventListener('click', () => {
+    const isHidden = formEduCard ? formEduCard.classList.contains('hidden') : true;
+    setEduFormVisible(isHidden);
+    if (isHidden) formEduCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+
+if (eduSearchInput) {
+  eduSearchInput.addEventListener('input', () => {
+    currentEduSearch = eduSearchInput.value.trim().toLowerCase();
+    currentEduPage = 1;
     renderEduCardsGallery(cachedEduCards);
   });
-});
+}
 
-document.querySelectorAll('.edu-filter-status-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const st = btn.dataset.eduStatus || 'all';
-    currentEduFilterStatus = currentEduFilterStatus === st ? 'all' : st;
-    document.querySelectorAll('.edu-filter-status-btn').forEach(b => {
-      const active = b.dataset.eduStatus === currentEduFilterStatus;
-      b.style.background = active ? 'rgba(13,148,136,0.16)' : '';
-      b.style.color = active ? '#0d9488' : '';
-      b.style.fontWeight = active ? '700' : '';
-    });
-    renderEduCardsGallery(cachedEduCards);
+function normalizeEduSpecies(val) {
+  const s = String(val || 'general')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (s.startsWith('perr')) return 'perros';
+  if (s.startsWith('gat')) return 'gatos';
+  if (s.startsWith('conej')) return 'conejos';
+  if (s.startsWith('cuy') || s.includes('cobay')) return 'cuyes';
+  if (s.startsWith('eriz')) return 'erizos';
+  return s;
+}
+
+const eduSpeciesPillsWrap = document.getElementById('edu-species-pills');
+if (eduSpeciesPillsWrap) {
+  eduSpeciesPillsWrap.addEventListener('click', (e) => {
+    const spBtn = e.target.closest('.edu-filter-btn');
+    if (spBtn) {
+      currentEduFilterSpecies = spBtn.dataset.eduSpecies || 'Todas';
+      currentEduPage = 1;
+      eduSpeciesPillsWrap.querySelectorAll('.edu-filter-btn').forEach(b => {
+        b.classList.toggle('active', b === spBtn);
+        b.style.background = '';
+        b.style.color = '';
+        b.style.fontWeight = '';
+      });
+      if (currentEduFilterSpecies === 'Todas') {
+        currentEduFilterStatus = 'all';
+        eduSpeciesPillsWrap.querySelectorAll('.edu-filter-status-btn').forEach(b => {
+          b.classList.remove('active');
+          b.style.background = '';
+          b.style.color = '';
+          b.style.fontWeight = '';
+        });
+        const searchEl = document.querySelector('.edu-search-input');
+        if (searchEl && searchEl.value) {
+          searchEl.value = '';
+          searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+      }
+      renderEduCardsGallery(cachedEduCards);
+      return;
+    }
+
+    const stBtn = e.target.closest('.edu-filter-status-btn');
+    if (stBtn) {
+      const st = stBtn.dataset.eduStatus || 'all';
+      currentEduFilterStatus = currentEduFilterStatus === st ? 'all' : st;
+      currentEduPage = 1;
+      eduSpeciesPillsWrap.querySelectorAll('.edu-filter-status-btn').forEach(b => {
+        const active = b.dataset.eduStatus === currentEduFilterStatus;
+        b.classList.toggle('active', active);
+        b.style.background = '';
+        b.style.color = '';
+        b.style.fontWeight = '';
+      });
+      renderEduCardsGallery(cachedEduCards);
+    }
   });
-});
+}
 
 if (btnApproveVisibleEdu) {
   btnApproveVisibleEdu.addEventListener('click', async () => {
@@ -5312,6 +6167,99 @@ if (btnCancelEduEdit) {
     if (eduEditIdInput) eduEditIdInput.value = '';
     if (btnSaveEduCard) btnSaveEduCard.textContent = '💾 Guardar y Aprobar Lámina';
     btnCancelEduEdit.classList.add('hidden');
+    setEduFormVisible(false);
+  });
+}
+
+function openEduCardForEdit(card) {
+  if (!card) return;
+  setEduFormVisible(true);
+  if (eduEditIdInput) eduEditIdInput.value = card.id;
+  const espEl = document.getElementById('edu-card-especie');
+  if (espEl) espEl.value = card.especie || 'General';
+  const catEl = document.getElementById('edu-card-categoria');
+  if (catEl) catEl.value = card.categoria || 'Cuidados';
+  const titEl = document.getElementById('edu-card-titulo');
+  if (titEl) titEl.value = card.titulo || '';
+  const kwEl = document.getElementById('edu-card-keywords');
+  if (kwEl) kwEl.value = card.keywords || '';
+  const bulEl = document.getElementById('edu-card-bullets');
+  if (bulEl) bulEl.value = Array.isArray(card.bullet_points) ? card.bullet_points.join('\n') : '';
+  if (btnSaveEduCard) btnSaveEduCard.textContent = '✅ Guardar Cambios y Aprobar';
+  if (btnCancelEduEdit) btnCancelEduEdit.classList.remove('hidden');
+  formEduCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function openEduCardPreviewModal(card) {
+  if (!card) return;
+  let modal = document.getElementById('edu-preview-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'edu-preview-modal';
+    modal.className = 'edu-preview-backdrop hidden';
+    modal.setAttribute('data-lenis-prevent', '');
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.add('hidden');
+    });
+    document.body.appendChild(modal);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+        modal.classList.add('hidden');
+      }
+    });
+  }
+
+  const bullets = Array.isArray(card.bullet_points) ? card.bullet_points : [];
+  const kws = String(card.keywords || '').split(',').map(k => k.trim()).filter(Boolean);
+  const codeTag = card.codigo_plantilla ? `${escapeHtml(card.codigo_plantilla)} · ` : '';
+
+  modal.innerHTML = `
+    <div class="edu-preview-dialog" data-lenis-prevent>
+      <div class="edu-preview-top">
+        <div class="edu-preview-badges">
+          <span class="edu-chip-species">${codeTag}${escapeHtml(card.especie || 'General')}</span>
+          <span class="edu-status-pill ${card.aprobada ? 'is-approved' : 'is-pending'}">
+            ${card.aprobada ? '✅ Aprobada' : '⏳ Pendiente'}
+          </span>
+        </div>
+        <button type="button" class="edu-preview-close" id="btn-close-edu-preview" aria-label="Cerrar">&times;</button>
+      </div>
+
+      <div class="edu-preview-body">
+        <div class="edu-preview-img-col">
+          <img src="${escapeHtml(card.image_url)}?v=${card.aprobada ? '1' : '0'}" alt="${escapeHtml(card.titulo)}">
+        </div>
+        <div class="edu-preview-info-col">
+          <h3>${escapeHtml(card.titulo)}</h3>
+          ${bullets.length
+            ? `<ul class="edu-preview-bullets">${bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+            : '<p class="edu-preview-empty">Sin puntos clave de texto (imagen personalizada).</p>'}
+          ${kws.length
+            ? `<div class="edu-preview-kws-wrap"><small>Palabras clave WhatsApp:</small><div class="edu-preview-kws">${kws.map(k => `<span>${escapeHtml(k)}</span>`).join('')}</div></div>`
+            : ''}
+          <div class="edu-preview-actions">
+            <button type="button" class="edu-btn-approve ${card.aprobada ? 'is-approved' : ''}" id="btn-modal-edu-approve">
+              ${card.aprobada ? '⏸ Pausar lámina' : '✅ Aprobar lámina'}
+            </button>
+            <button type="button" class="edu-btn-edit" id="btn-modal-edu-edit">✏️ Editar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  modal.querySelector('#btn-close-edu-preview')?.addEventListener('click', () => modal.classList.add('hidden'));
+  modal.querySelector('#btn-modal-edu-approve')?.addEventListener('click', async () => {
+    const nextVal = !card.aprobada;
+    await vetFetch(`${API_BASE}/api/v1/covet/educacion/cards/${card.id}/approve?aprobada=${nextVal}`, { method: 'POST' });
+    modal.classList.add('hidden');
+    loadEducacionTabData();
+    showToast(nextVal ? '✅ Lámina aprobada y activa en WhatsApp.' : '⏸ Lámina pausada.', 'success');
+  });
+  modal.querySelector('#btn-modal-edu-edit')?.addEventListener('click', () => {
+    modal.classList.add('hidden');
+    openEduCardForEdit(card);
   });
 }
 
@@ -5322,62 +6270,114 @@ function renderEduCardsGallery(cards) {
       cachedEduCards.map(c => `<option value="${c.id}">${c.aprobada ? '✅' : '⏳'} ${escapeHtml(c.especie || 'General')} · ${escapeHtml(c.titulo)}</option>`).join('');
   }
   const approvedTotal = cachedEduCards.filter(c => c.aprobada).length;
-  if (eduCardsStatsEl) {
-    eduCardsStatsEl.textContent = `Total: ${cachedEduCards.length} láminas (${approvedTotal} aprobadas • ${cachedEduCards.length - approvedTotal} pendientes)`;
-  }
   if (!eduCardsGallery) return;
 
   const filtered = cachedEduCards.filter(c => {
-    if (currentEduFilterSpecies !== 'Todas' && (c.especie || 'General') !== currentEduFilterSpecies) return false;
+    if (currentEduFilterSpecies !== 'Todas' && normalizeEduSpecies(c.especie) !== normalizeEduSpecies(currentEduFilterSpecies)) return false;
     if (currentEduFilterStatus === 'approved' && !c.aprobada) return false;
     if (currentEduFilterStatus === 'pending' && c.aprobada) return false;
+    if (currentEduSearch) {
+      const hay = [
+        c.titulo,
+        c.codigo_plantilla,
+        c.especie,
+        c.categoria,
+        c.keywords,
+        ...(Array.isArray(c.bullet_points) ? c.bullet_points : []),
+      ].join(' ').toLowerCase();
+      if (!hay.includes(currentEduSearch)) return false;
+    }
     return true;
   });
 
+  if (eduCardsStatsEl) {
+    eduCardsStatsEl.textContent = `Mostrando ${filtered.length} de ${cachedEduCards.length} láminas (${approvedTotal} aprobadas · ${cachedEduCards.length - approvedTotal} pendientes)`;
+  }
+
   if (!filtered.length) {
-    eduCardsGallery.innerHTML = `<p style="font-size:0.84rem; color:var(--text-dim);">Sin láminas en este filtro.</p>`;
+    eduCardsGallery.innerHTML = `<div class="edu-empty-state">No hay láminas que coincidan con este filtro.</div>`;
+    if (eduPaginationBar) eduPaginationBar.classList.add('hidden');
     return;
   }
 
-  eduCardsGallery.innerHTML = filtered.map(c => {
-    const statusBadge = c.aprobada
-      ? `<span class="cita-status-tag confirmed" style="font-size:0.72rem;">✅ Aprobada</span>`
-      : `<span class="cita-status-tag hold" style="font-size:0.72rem; background:rgba(245,158,11,0.16); color:#d97706;">⏳ Pendiente</span>`;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / EDU_PAGE_SIZE));
+  if (currentEduPage > totalPages) currentEduPage = totalPages;
+  const startIdx = (currentEduPage - 1) * EDU_PAGE_SIZE;
+  const pageItems = filtered.slice(startIdx, startIdx + EDU_PAGE_SIZE);
+
+  eduCardsGallery.innerHTML = pageItems.map(c => {
     const codeTag = c.codigo_plantilla ? `<code>${escapeHtml(c.codigo_plantilla)}</code> · ` : '';
-    const bulletsHtml = Array.isArray(c.bullet_points) && c.bullet_points.length
-      ? `<ul style="margin:0.3rem 0 0.45rem 1rem; padding:0; font-size:0.77rem; color:var(--text-dim);">${c.bullet_points.slice(0, 3).map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
-      : '';
+    const bulletsCount = Array.isArray(c.bullet_points) ? c.bullet_points.length : 0;
+    const kwList = String(c.keywords || '').split(',').map(k => k.trim()).filter(Boolean);
+    const previewHint = bulletsCount
+      ? `${bulletsCount} puntos clave`
+      : (kwList.length ? `${kwList.length} palabras clave` : 'Imagen lista');
 
     return `
-      <div class="glass-panel" style="padding:0.65rem; border-radius:10px; border:1px solid ${c.aprobada ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)'}; display:flex; flex-direction:column; justify-content:space-between;">
-        <div>
-          <img loading="lazy" src="${escapeHtml(c.image_url)}?v=${c.aprobada ? '1' : '0'}" alt="${escapeHtml(c.titulo)}"
-            style="width:100%; border-radius:8px; margin-bottom:0.45rem; border:1px solid #f1f5f9; background:#fff;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.25rem;">
-            <small style="font-weight:700; color:#e91e63;">${codeTag}${escapeHtml(c.especie || 'General')}</small>
-            ${statusBadge}
+      <article class="edu-card-tile ${c.aprobada ? 'is-approved' : 'is-pending'}">
+        <button type="button" class="edu-card-thumb-btn btn-preview-edu-card" data-card-id="${c.id}" title="Ver lámina completa">
+          <span class="edu-thumb-frame">
+            <img loading="lazy" src="${escapeHtml(c.image_url)}?v=4-${encodeURIComponent(getComputedStyle(document.documentElement).getPropertyValue('--palette-primary').trim() || (currentVetBrandData && currentVetBrandData.color_primario) || 'default')}-${c.aprobada ? '1' : '0'}" alt="${escapeHtml(c.titulo)}">
+          </span>
+          <span class="edu-status-pill edu-status-floating ${c.aprobada ? 'is-approved' : 'is-pending'}">
+            ${c.aprobada ? '✅ Aprobada' : '⏳ Pendiente'}
+          </span>
+          <span class="edu-thumb-hover-tag">🔍 Ver completa</span>
+        </button>
+
+        <div class="edu-card-body">
+          <div class="edu-card-meta-row">
+            <span class="edu-card-species">${codeTag}${escapeHtml(c.especie || 'General')}</span>
           </div>
-          <div style="font-weight:700; font-size:0.88rem;">${escapeHtml(c.titulo)}</div>
-          ${bulletsHtml}
-          <div style="font-size:0.74rem; color:var(--text-dim); margin-bottom:0.45rem;">🔑 ${escapeHtml(c.keywords)}</div>
+          <h4 class="edu-card-title" title="${escapeHtml(c.titulo)}">${escapeHtml(c.titulo)}</h4>
+          <div class="edu-card-submeta">${escapeHtml(previewHint)} · <button type="button" class="edu-inline-link btn-preview-edu-card" data-card-id="${c.id}">Ver detalle</button></div>
         </div>
-        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.25rem;">
-          <button type="button" class="btn-approve-edu-card" data-card-id="${c.id}" data-next-approved="${!c.aprobada}"
-            style="flex:1; padding:0.3rem 0.45rem; border-radius:6px; border:1px solid ${c.aprobada ? 'rgba(148,163,184,0.4)' : 'rgba(16,185,129,0.45)'}; background:${c.aprobada ? 'transparent' : 'rgba(16,185,129,0.14)'}; color:${c.aprobada ? 'inherit' : '#059669'}; font-weight:700; font-size:0.76rem; cursor:pointer;">
+
+        <div class="edu-card-actions">
+          <button type="button" class="edu-btn-approve btn-approve-edu-card ${c.aprobada ? 'is-approved' : ''}"
+            data-card-id="${c.id}" data-next-approved="${!c.aprobada}">
             ${c.aprobada ? '⏸ Pausar' : '✅ Aprobar'}
           </button>
-          <button type="button" class="btn-edit-edu-card" data-card-id="${c.id}"
-            style="padding:0.3rem 0.5rem; border-radius:6px; border:1px solid rgba(59,130,246,0.4); background:rgba(59,130,246,0.1); color:#2563eb; font-weight:700; font-size:0.76rem; cursor:pointer;">
-            ✏️ Editar
-          </button>
-          <button type="button" class="btn-del-edu-card" data-card-id="${c.id}"
-            style="padding:0.3rem 0.45rem; border-radius:6px; border:1px solid rgba(239,68,68,0.4); background:none; color:#dc2626; font-size:0.76rem; cursor:pointer;">
-            🗑️
-          </button>
+          <button type="button" class="edu-btn-icon btn-edit-edu-card" data-card-id="${c.id}" title="Editar lámina">✏️</button>
+          <button type="button" class="edu-btn-icon edu-btn-del btn-del-edu-card" data-card-id="${c.id}" title="Eliminar lámina">🗑️</button>
         </div>
-      </div>
+      </article>
     `;
   }).join('');
+
+  if (eduPaginationBar) {
+    if (totalPages > 1) {
+      eduPaginationBar.classList.remove('hidden');
+      eduPaginationBar.innerHTML = `
+        <button type="button" class="edu-page-btn" id="btn-edu-prev-page" ${currentEduPage <= 1 ? 'disabled' : ''}>← Anterior</button>
+        <span class="edu-page-info">Página <strong>${currentEduPage}</strong> de <strong>${totalPages}</strong></span>
+        <button type="button" class="edu-page-btn" id="btn-edu-next-page" ${currentEduPage >= totalPages ? 'disabled' : ''}>Siguiente →</button>
+      `;
+      eduPaginationBar.querySelector('#btn-edu-prev-page')?.addEventListener('click', () => {
+        if (currentEduPage > 1) {
+          currentEduPage -= 1;
+          renderEduCardsGallery(cachedEduCards);
+          document.getElementById('edu-filter-bar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+      eduPaginationBar.querySelector('#btn-edu-next-page')?.addEventListener('click', () => {
+        if (currentEduPage < totalPages) {
+          currentEduPage += 1;
+          renderEduCardsGallery(cachedEduCards);
+          document.getElementById('edu-filter-bar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    } else {
+      eduPaginationBar.classList.add('hidden');
+    }
+  }
+
+  eduCardsGallery.querySelectorAll('.btn-preview-edu-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const card = cachedEduCards.find(x => String(x.id) === String(btn.dataset.cardId));
+      openEduCardPreviewModal(card);
+    });
+  });
 
   eduCardsGallery.querySelectorAll('.btn-approve-edu-card').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -5391,21 +6391,7 @@ function renderEduCardsGallery(cards) {
   eduCardsGallery.querySelectorAll('.btn-edit-edu-card').forEach(btn => {
     btn.addEventListener('click', () => {
       const card = cachedEduCards.find(x => String(x.id) === String(btn.dataset.cardId));
-      if (!card) return;
-      if (eduEditIdInput) eduEditIdInput.value = card.id;
-      const espEl = document.getElementById('edu-card-especie');
-      if (espEl) espEl.value = card.especie || 'General';
-      const catEl = document.getElementById('edu-card-categoria');
-      if (catEl) catEl.value = card.categoria || 'Cuidados';
-      const titEl = document.getElementById('edu-card-titulo');
-      if (titEl) titEl.value = card.titulo || '';
-      const kwEl = document.getElementById('edu-card-keywords');
-      if (kwEl) kwEl.value = card.keywords || '';
-      const bulEl = document.getElementById('edu-card-bullets');
-      if (bulEl) bulEl.value = Array.isArray(card.bullet_points) ? card.bullet_points.join('\n') : '';
-      if (btnSaveEduCard) btnSaveEduCard.textContent = '✅ Guardar Cambios y Aprobar';
-      if (btnCancelEduEdit) btnCancelEduEdit.classList.remove('hidden');
-      formEduCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      openEduCardForEdit(card);
     });
   });
 
@@ -5570,14 +6556,661 @@ if (formPatientBlock) {
 }
 
 if (import.meta.env.DEV) {
-  import('./dev-annotator.js').then(({ initDevUiAnnotator }) => {
-    initDevUiAnnotator();
-  });
 }
 
+// ========================================================
+// MASCOTA SVG ANIMADA (GSAP) EN HERO DEL TUTOR (FASE 2)
+// ========================================================
+function initHeroPetMascot() {
+  const stage = document.getElementById('client-mascot-stage');
+  if (!stage) return;
 
+  let initialSpecies = 'gato';
+  let initialDoctor = 'tu veterinaria';
+  try {
+    const slug = (new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar').toLowerCase().trim();
+    const cached = localStorage.getItem(`covet_brand_cache:${slug}`);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && parsed.mascota_silueta) initialSpecies = parsed.mascota_silueta;
+      if (parsed && parsed.nombre_fantasia) initialDoctor = parsed.nombre_fantasia.split('-')[0].trim();
+    }
+  } catch (_) {}
 
+  mountPetMascot(stage, initialSpecies, { playIntro: true, doctorName: initialDoctor });
+  try {
+    const _slugH = (new URLSearchParams(window.location.search).get('vet') || 'dra-daniela-alcazar').toLowerCase().trim();
+    const _cachedH = JSON.parse(localStorage.getItem(`covet_brand_cache:${_slugH}`) || '{}');
+    const _palH = (_cachedH.tema_paleta && VET_PALETTES[_cachedH.tema_paleta]) ? VET_PALETTES[_cachedH.tema_paleta] : null;
+    const _hexH = (_palH && _palH.primary) || _cachedH.color_primario;
+    if (_hexH) recolorClientMascots(initialSpecies, _hexH);
+  } catch (_) {}
 
+  const heroCard = document.getElementById('client-intent-hero');
+  if (heroCard) {
+    heroCard.addEventListener('pointerdown', () => skipHeroMascotIntro(), { passive: true });
+  }
 
+  stage.addEventListener('click', () => setPetMascotState('happy'));
 
+  const inputEl = document.getElementById('client-intent-input');
+  if (inputEl) {
+    inputEl.addEventListener('focus', () => setPetMascotState('typing'));
+    inputEl.addEventListener('input', () => setPetMascotState(inputEl.value.trim() ? 'typing' : 'idle'));
+    inputEl.addEventListener('blur', () => setPetMascotState('idle'));
+  }
 
+  const micEl = document.getElementById('btn-covet-mic');
+  if (micEl) {
+    micEl.addEventListener('pointerenter', () => setPetMascotState('listening'));
+    micEl.addEventListener('pointerleave', () => setPetMascotState('idle'));
+    micEl.addEventListener('click', () => setPetMascotState('listening'));
+  }
+}
+initHeroPetMascot();
+
+// === BLOQUE 2: MODAL PRIVADO CARNÉ & HISTORIAL CON OTP WHATSAPP ===
+(function initTutorCarnetOtpFlow() {
+  const btnOpen = document.getElementById('btn-open-tutor-carnet-modal');
+  const modal = document.getElementById('modal-tutor-carnet-otp');
+  const btnClose = document.getElementById('btn-close-tutor-carnet-modal');
+
+  const stepPhone = document.getElementById('tutor-otp-step-phone');
+  const stepCode = document.getElementById('tutor-otp-step-code');
+  const stepHistory = document.getElementById('tutor-otp-step-history');
+
+  const formReq = document.getElementById('form-tutor-otp-request');
+  const inputPhone = document.getElementById('input-tutor-otp-phone');
+  const btnSend = document.getElementById('btn-tutor-otp-send');
+  const errPhone = document.getElementById('tutor-otp-phone-error');
+  const notSubBox = document.getElementById('tutor-otp-not-subscribed');
+  const notSubText = document.getElementById('tutor-otp-not-subscribed-text');
+  const btnGoSubscribe = document.getElementById('btn-tutor-otp-go-subscribe');
+
+  const formVer = document.getElementById('form-tutor-otp-verify');
+  const inputCode = document.getElementById('input-tutor-otp-code');
+  const btnVerify = document.getElementById('btn-tutor-otp-verify');
+  const btnChangePhone = document.getElementById('btn-tutor-otp-change-phone');
+  const errCode = document.getElementById('tutor-otp-code-error');
+  const codeHint = document.getElementById('tutor-otp-code-hint');
+  // === BLOQUE 4C: FALLBACK EMAIL + REENGAGE WHATSAPP ===
+  const noEmailWrap = document.getElementById('tutor-otp-no-email-wrap');
+  const btnNoEmail = document.getElementById('btn-tutor-otp-no-email');
+  const waReengageBox = document.getElementById('tutor-otp-wa-reengage-box');
+  const linkWaHola = document.getElementById('link-tutor-otp-wa-hola');
+  const btnResendWa = document.getElementById('btn-tutor-otp-resend-wa');
+  const waRetryStatus = document.getElementById('tutor-otp-wa-retry-status');
+
+  function applyOtpDeliveryUi(data, phone) {
+    pendingPhone = phone;
+    setError(errCode, '');
+    setError(waRetryStatus, '');
+    if (codeHint) {
+      codeHint.textContent = data.message || `Enviamos un código de 6 dígitos a tu WhatsApp (${phone}).`;
+    }
+    if (linkWaHola) {
+      if (data.whatsapp_bot_url) {
+        linkWaHola.href = data.whatsapp_bot_url;
+        linkWaHola.classList.remove('hidden');
+      } else {
+        linkWaHola.classList.add('hidden');
+      }
+    }
+    const ch = data.channel || 'whatsapp';
+    if (ch === 'email_fallback') {
+      noEmailWrap?.classList.remove('hidden');
+      waReengageBox?.classList.add('hidden');
+      formVer?.classList.remove('hidden');
+    } else if (ch === 'whatsapp_window_closed_no_email') {
+      noEmailWrap?.classList.add('hidden');
+      waReengageBox?.classList.remove('hidden');
+      formVer?.classList.add('hidden');
+    } else {
+      noEmailWrap?.classList.add('hidden');
+      waReengageBox?.classList.add('hidden');
+      formVer?.classList.remove('hidden');
+    }
+    if (inputCode) inputCode.value = '';
+    showStep('code');
+    if (ch !== 'whatsapp_window_closed_no_email') {
+      setTimeout(() => inputCode?.focus(), 60);
+    }
+  }
+
+  btnNoEmail?.addEventListener('click', () => {
+    waReengageBox?.classList.toggle('hidden');
+    setError(waRetryStatus, '');
+  });
+
+  btnResendWa?.addEventListener('click', async () => {
+    if (!pendingPhone) return;
+    setError(waRetryStatus, '');
+    if (btnResendWa) {
+      btnResendWa.disabled = true;
+      btnResendWa.textContent = 'Verificando WhatsApp...';
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/tutor/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clinica_slug: getSlug(),
+          tutor_telefono: pendingPhone,
+          retry_whatsapp: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
+      applyOtpDeliveryUi(data, pendingPhone);
+      if (typeof showToast === 'function') showToast('¡Código enviado a tu WhatsApp!', 'success');
+    } catch (err) {
+      setError(waRetryStatus, err.message);
+    } finally {
+      if (btnResendWa) {
+        btnResendWa.disabled = false;
+        btnResendWa.textContent = '🔄 Ya envié «Hola», enviar a mi WhatsApp';
+      }
+    }
+  });
+
+  const verifiedLabel = document.getElementById('tutor-otp-verified-label');
+  const btnLogout = document.getElementById('btn-tutor-otp-logout');
+  const resultsBox = document.getElementById('tutor-otp-history-results');
+
+  if (!btnOpen || !modal) return;
+
+  let pendingPhone = '';
+
+  function getSlug() {
+    return (typeof activeVetSlug !== 'undefined' && activeVetSlug) ? activeVetSlug : 'dra-daniela-alcazar';
+  }
+
+  function tokenKey() {
+    return `covet_tutor_otp_token:${getSlug()}`;
+  }
+
+  function showStep(step) {
+    stepPhone?.classList.toggle('hidden', step !== 'phone');
+    stepCode?.classList.toggle('hidden', step !== 'code');
+    stepHistory?.classList.toggle('hidden', step !== 'history');
+  }
+
+  function setError(el, msg) {
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+    } else {
+      el.classList.remove('hidden');
+      el.textContent = msg;
+    }
+  }
+
+  function showNotSubscribedNotice() {
+    if (!notSubBox) {
+      setError(errPhone, 'Aún no te encuentras suscrito a la membresía anual.');
+      return;
+    }
+    if (notSubText) notSubText.textContent = 'Puedes suscribirte haciendo clic aquí:';
+    notSubBox.classList.remove('hidden');
+  }
+
+  function hideNotSubscribedNotice() {
+    notSubBox?.classList.add('hidden');
+  }
+
+  async function loadVerifiedHistory(token) {
+    showStep('history');
+    if (resultsBox) {
+      resultsBox.innerHTML = '<div style="font-size:0.86rem; opacity:0.8;">⏳ Cargando tu Carné y Recetas Clínicas...</div>';
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/tutor/mi-historial?clinica_slug=${encodeURIComponent(getSlug())}`, {
+        headers: { 'X-Tutor-Token': token },
+      });
+      if (res.status === 401 || res.status === 403) {
+        const eData = await res.json().catch(() => ({}));
+        sessionStorage.removeItem(tokenKey());
+        showStep('phone');
+        if (res.status === 403) {
+          showNotSubscribedNotice(eData.detail || 'Esta opción está disponible únicamente para personas con la Membresía activa.');
+        } else {
+          setError(errPhone, 'Tu sesión privada expiró. Solicita un nuevo código por WhatsApp.');
+        }
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (verifiedLabel && data.tutor) {
+        verifiedLabel.textContent = `✓ ${data.tutor.nombre || 'Tutor'} · ${data.tutor.masked_phone || data.tutor.telefono}`;
+      }
+
+      const mems = Array.isArray(data.membresias) ? data.membresias : [];
+      const pets = Array.isArray(data.mascotas) ? data.mascotas : [];
+
+      if (mems.length === 0 && pets.length === 0) {
+        resultsBox.innerHTML = '<div class="tutor-otp-card">Aún no tienes atenciones ni membresías registradas en esta clínica.</div>';
+        return;
+      }
+
+      const memsHtml = mems.map((m) => `
+        <div class="tutor-otp-card">
+          <div class="tutor-otp-card-head">
+            <strong>🛡️ ${escapeHtml(m.paciente_nombre)} (${escapeHtml(m.especie)})</strong>
+            <span class="tutor-otp-badge">${escapeHtml(m.estado || 'ACTIVA')}</span>
+          </div>
+          <div class="tutor-otp-meta">Folio: <code class="font-mono">${escapeHtml(m.folio_membresia)}</code></div>
+          <div class="tutor-otp-grid">
+            <div>💉 <strong>Próxima Vacuna:</strong> ${escapeHtml(m.proxima_vacuna_fecha || 'Por programar')}</div>
+            <div>💊 <strong>Desparasitación:</strong> ${escapeHtml(m.proxima_desparasitacion_fecha || 'Por programar')}</div>
+            <div>🏠 <strong>Domicilio Gratis:</strong> ${m.consulta_domicilio_gratis_usada ? 'Utilizada' : '1 disponible este año'}</div>
+          </div>
+        </div>
+      `).join('');
+
+      const petsHtml = pets.map((p) => {
+        const notas = Array.isArray(p.notas_clinicas) ? p.notas_clinicas : [];
+        const notasHtml = notas.length
+          ? notas.map((n) => `
+              <div class="tutor-otp-note">
+                <div><strong>📅 ${escapeHtml(n.fecha)}</strong> — ${escapeHtml(n.diagnostico)}</div>
+                ${n.resumen_amigable_tutor ? `<div class="tutor-otp-note-sub">💬 ${escapeHtml(n.resumen_amigable_tutor)}</div>` : ''}
+                ${n.receta_pdf_url ? `<a href="${API_BASE}${n.receta_pdf_url}" target="_blank" rel="noopener" class="tutor-otp-pdf-link">📄 Abrir Receta / Resumen Clínico ↗</a>` : ''}
+              </div>
+            `).join('')
+          : '<div class="tutor-otp-note-sub">Sin fichas clínicas emitidas todavía.</div>';
+        return `
+          <div class="tutor-otp-card">
+            <div class="tutor-otp-card-head">
+              <strong>🐾 ${escapeHtml(p.nombre)} (${escapeHtml(p.especie)} · ${escapeHtml(p.raza)})</strong>
+            </div>
+            ${notasHtml}
+          </div>
+        `;
+      }).join('');
+
+      resultsBox.innerHTML =
+        (memsHtml ? `<div class="tutor-otp-section-title">Carné y Membresías</div>${memsHtml}` : '') +
+        (petsHtml ? `<div class="tutor-otp-section-title">Historial Clínico y Recetas</div>${petsHtml}` : '');
+    } catch (err) {
+      if (resultsBox) {
+        resultsBox.innerHTML = `<div class="tutor-otp-error">No se pudo cargar tu historial: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  btnOpen.addEventListener('click', () => {
+    modal.classList.remove('hidden');
+    setError(errPhone, '');
+    setError(errCode, '');
+    hideNotSubscribedNotice();
+    const savedToken = sessionStorage.getItem(tokenKey());
+    if (savedToken) {
+      loadVerifiedHistory(savedToken);
+    } else {
+      showStep('phone');
+      setTimeout(() => inputPhone?.focus(), 60);
+    }
+  });
+
+  btnClose?.addEventListener('click', () => modal.classList.add('hidden'));
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.add('hidden');
+  });
+
+  btnGoSubscribe?.addEventListener('click', () => {
+    modal.classList.add('hidden');
+    const floatBtn = document.getElementById('btn-floating-subscribe-modal');
+    if (floatBtn) {
+      floatBtn.click();
+    } else {
+      document.getElementById('modal-subscribe-membership')?.classList.remove('hidden');
+    }
+  });
+
+  inputPhone?.addEventListener('input', () => {
+    hideNotSubscribedNotice();
+    setError(errPhone, '');
+  });
+
+  formReq?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setError(errPhone, '');
+    hideNotSubscribedNotice();
+    const phone = (inputPhone?.value || '').trim();
+    if (phone.replace(/\D/g, '').length < 8) {
+      setError(errPhone, 'Ingresa un número de WhatsApp válido (ej: +56912345678).');
+      return;
+    }
+    if (btnSend) { btnSend.disabled = true; btnSend.textContent = 'Verificando suscripción...'; }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/tutor/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clinica_slug: getSlug(), tutor_telefono: phone }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403) {
+        showNotSubscribedNotice(
+          data.detail || 'Esta opción está disponible únicamente para personas con la Membresía Cuidado Continuo activa.'
+        );
+        return;
+      }
+      if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
+      applyOtpDeliveryUi(data, phone);
+    } catch (err) {
+      setError(errPhone, err.message);
+    } finally {
+      if (btnSend) { btnSend.disabled = false; btnSend.textContent = '📲 Enviar código por WhatsApp'; }
+    }
+  });
+
+  formVer?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setError(errCode, '');
+    const code = (inputCode?.value || '').replace(/\D/g, '');
+    if (code.length !== 6) {
+      setError(errCode, 'Ingresa los 6 dígitos enviados a tu WhatsApp.');
+      return;
+    }
+    if (btnVerify) { btnVerify.disabled = true; btnVerify.textContent = 'Verificando...'; }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/tutor/otp/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clinica_slug: getSlug(), tutor_telefono: pendingPhone, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.tutor_token) throw new Error(data.detail || `Error HTTP ${res.status}`);
+      sessionStorage.setItem(tokenKey(), data.tutor_token);
+      if (typeof showToast === 'function') showToast('Identidad verificada por WhatsApp.', 'success');
+      await loadVerifiedHistory(data.tutor_token);
+    } catch (err) {
+      setError(errCode, err.message);
+    } finally {
+      if (btnVerify) { btnVerify.disabled = false; btnVerify.textContent = '✓ Verificar y abrir mi Historial'; }
+    }
+  });
+
+  btnChangePhone?.addEventListener('click', () => {
+    setError(errCode, '');
+    showStep('phone');
+  });
+
+  btnLogout?.addEventListener('click', () => {
+    sessionStorage.removeItem(tokenKey());
+    showStep('phone');
+    if (inputPhone) inputPhone.focus();
+  });
+})();
+
+// === BLOQUE 3: GOOGLE SIGN-IN, OJO PASSWORD Y RECUPERAR CLAVE VET ===
+(function initVetGoogleAndRecovery() {
+  document.querySelectorAll('.btn-toggle-pw-eye').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-target');
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.textContent = showing ? '👁️' : '🙈';
+    });
+  });
+
+  ['input-admin-key', 'input-vet-login-password'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('paste', () => {
+      setTimeout(() => { el.value = el.value.trim(); }, 0);
+    });
+  });
+
+  const googleWrap = document.getElementById('vet-google-auth-wrap');
+  const googleSlot = document.getElementById('vet-google-signin-btn');
+  const loginForm = document.getElementById('form-vet-exclusive-login');
+  const loginEmailInput = document.getElementById('input-vet-login-email');
+  const loginErrorEl = document.getElementById('pin-error-text');
+  const modalVet = document.getElementById('modal-vet-pin');
+
+  const btnForgotOpen = document.getElementById('btn-vet-forgot-password');
+  const resetPanel = document.getElementById('vet-forgot-password-panel');
+  const stepReq = document.getElementById('vet-reset-step-request');
+  const stepConfirm = document.getElementById('vet-reset-step-confirm');
+
+  const formForgotReq = document.getElementById('form-vet-forgot-request');
+  const inputForgotEmail = document.getElementById('input-vet-forgot-email');
+  const errForgot = document.getElementById('vet-forgot-error');
+  const btnForgotSend = document.getElementById('btn-vet-forgot-send');
+  const btnForgotCancel = document.getElementById('btn-vet-forgot-cancel');
+
+  const formResetConfirm = document.getElementById('form-vet-reset-confirm');
+  const hintConfirm = document.getElementById('vet-reset-confirm-hint');
+  const inputResetCode = document.getElementById('input-vet-reset-code');
+  const inputResetPw = document.getElementById('input-vet-reset-password');
+  const errReset = document.getElementById('vet-reset-error');
+  const btnResetSave = document.getElementById('btn-vet-reset-save');
+  const btnResetBack = document.getElementById('btn-vet-reset-back');
+
+  let pendingResetEmail = '';
+
+  function getSlug() {
+    return (typeof activeVetSlug !== 'undefined' && activeVetSlug) ? activeVetSlug : 'dra-daniela-alcazar';
+  }
+
+  function showErr(el, msg) {
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+  }
+
+  function showLoginMode() {
+    loginForm?.classList.remove('hidden');
+    if (googleWrap && googleWrap.dataset.ready === '1') googleWrap.classList.remove('hidden');
+    resetPanel?.classList.add('hidden');
+    showErr(errForgot, '');
+    showErr(errReset, '');
+  }
+
+  function showForgotMode() {
+    loginForm?.classList.add('hidden');
+    googleWrap?.classList.add('hidden');
+    resetPanel?.classList.remove('hidden');
+    stepReq?.classList.remove('hidden');
+    stepConfirm?.classList.add('hidden');
+    showErr(errForgot, '');
+    showErr(errReset, '');
+    if (inputForgotEmail && loginEmailInput && loginEmailInput.value.trim()) {
+      inputForgotEmail.value = loginEmailInput.value.trim();
+    }
+    setTimeout(() => inputForgotEmail?.focus(), 60);
+  }
+
+  btnForgotOpen?.addEventListener('click', showForgotMode);
+  btnForgotCancel?.addEventListener('click', showLoginMode);
+  btnResetBack?.addEventListener('click', showLoginMode);
+
+  formForgotReq?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showErr(errForgot, '');
+    const email = (inputForgotEmail?.value || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      showErr(errForgot, 'Ingresa un correo profesional válido.');
+      return;
+    }
+    if (btnForgotSend) { btnForgotSend.disabled = true; btnForgotSend.textContent = 'Enviando código...'; }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/vet/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, clinica_slug: getSlug() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
+      pendingResetEmail = email;
+      if (hintConfirm) hintConfirm.textContent = data.message || 'Enviamos tu código de 6 dígitos por Email y WhatsApp.';
+      if (inputResetCode) inputResetCode.value = '';
+      if (inputResetPw) inputResetPw.value = '';
+      stepReq?.classList.add('hidden');
+      stepConfirm?.classList.remove('hidden');
+      setTimeout(() => inputResetCode?.focus(), 60);
+    } catch (err) {
+      showErr(errForgot, err.message);
+    } finally {
+      if (btnForgotSend) { btnForgotSend.disabled = false; btnForgotSend.textContent = '📩 Enviar código de 6 dígitos'; }
+    }
+  });
+
+  formResetConfirm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showErr(errReset, '');
+    const code = (inputResetCode?.value || '').replace(/\D/g, '');
+    const newPassword = (inputResetPw?.value || '').trim();
+    if (code.length !== 6) {
+      showErr(errReset, 'El código debe tener 6 dígitos.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      showErr(errReset, 'La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (btnResetSave) { btnResetSave.disabled = true; btnResetSave.textContent = 'Guardando...'; }
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/vet/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: pendingResetEmail,
+          clinica_slug: getSlug(),
+          code,
+          new_password: newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
+      if (typeof showToast === 'function') showToast('Contraseña actualizada. Ya puedes iniciar sesión.', 'success');
+      if (loginEmailInput && pendingResetEmail) loginEmailInput.value = pendingResetEmail;
+      showLoginMode();
+      document.getElementById('input-vet-login-password')?.focus();
+    } catch (err) {
+      showErr(errReset, err.message);
+    } finally {
+      if (btnResetSave) { btnResetSave.disabled = false; btnResetSave.textContent = '✓ Guardar nueva contraseña'; }
+    }
+  });
+
+  async function handleGoogleCredentialResponse(response) {
+    if (!response || !response.credential) return;
+    showErr(loginErrorEl, '');
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/vet/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: response.credential, clinica_slug: getSlug() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'No se pudo iniciar sesión con Google.');
+      if (typeof unlockVetSession === 'function') {
+        unlockVetSession(data);
+      } else {
+        sessionStorage.setItem('covet_vet_unlocked', 'true');
+        if (data.token) sessionStorage.setItem('covet_vet_token', data.token);
+      }
+      modalVet?.classList.add('hidden');
+      if (typeof showToast === 'function') showToast(`Bienvenido(a), ${data.profesional || data.email}`, 'success');
+      if (typeof switchMainMode === 'function') switchMainMode('vet');
+    } catch (err) {
+      showErr(loginErrorEl, err.message);
+    }
+  }
+
+  async function mountGoogleSignIn() {
+    if (!googleWrap || !googleSlot) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/covet/vet/auth/config`);
+      if (!res.ok) return;
+      const cfg = await res.json();
+      if (!cfg.google_enabled || !cfg.google_client_id) return;
+
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries += 1;
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          clearInterval(timer);
+          window.google.accounts.id.initialize({
+            client_id: cfg.google_client_id,
+            callback: handleGoogleCredentialResponse,
+            ux_mode: 'popup',
+          });
+          googleSlot.innerHTML = '';
+          window.google.accounts.id.renderButton(googleSlot, {
+            type: 'standard',
+            theme: document.body.classList.contains('theme-dark') ? 'filled_black' : 'outline',
+            size: 'large',
+            text: 'continue_with',
+            shape: 'pill',
+            locale: 'es',
+            width: 310,
+          });
+          googleWrap.dataset.ready = '1';
+          if (resetPanel?.classList.contains('hidden')) {
+            googleWrap.classList.remove('hidden');
+          }
+        } else if (tries > 40) {
+          clearInterval(timer);
+        }
+      }, 150);
+    } catch (_) {}
+  }
+
+  mountGoogleSignIn();
+})();
+
+// === SUPERADMIN: ELEMENTOS OCULTOS DE SESIONES VETERINARIAS ===
+(function initAdminHiddenVetElements() {
+  const STORAGE_KEY = 'covet_admin_show_hidden_vet_ui';
+  const chk = document.getElementById('chk-admin-show-hidden-vet-ui');
+  const listEl = document.getElementById('admin-hidden-elements-list');
+
+  function applyHiddenVetVisibility() {
+    const show = localStorage.getItem(STORAGE_KEY) === '1';
+    document.body.classList.toggle('admin-show-hidden-vet-ui', show);
+    if (chk) chk.checked = show;
+    const els = Array.from(document.querySelectorAll('.vet-admin-hidden-el'));
+    if (listEl) {
+      listEl.innerHTML = els.length
+        ? els.map((el) => `
+            <span style="display:inline-flex; align-items:center; gap:0.35rem; padding:0.3rem 0.7rem; border-radius:999px; font-size:0.78rem; font-weight:600; background:rgba(148,163,184,0.14); border:1px solid rgba(148,163,184,0.28);">
+              ${show ? '👁️ Visible (solo tú)' : '🙈 Oculto a vets'} · ${escapeHtml(el.dataset.hiddenLabel || el.id || 'Elemento')}
+            </span>
+          `).join('')
+        : '<span style="font-size:0.82rem; color:var(--text-dim);">Sin elementos ocultos registrados.</span>';
+    }
+  }
+
+  if (chk) {
+    chk.addEventListener('change', () => {
+      localStorage.setItem(STORAGE_KEY, chk.checked ? '1' : '0');
+      applyHiddenVetVisibility();
+    });
+  }
+
+  applyHiddenVetVisibility();
+})();
+
+// === SYNC OPT-IN IA HERO <-> FORMULARIO ===
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (!t) return;
+  if (t.id === 'client-hero-consent-ia') {
+    const other = document.getElementById('client-consent-ia');
+    if (other) other.checked = t.checked;
+  } else if (t.id === 'client-consent-ia') {
+    const other = document.getElementById('client-hero-consent-ia');
+    if (other) other.checked = t.checked;
+  }
+});

@@ -7,7 +7,7 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="page-kind" content="service">
-  <title>CoVet — Micro-App de Triaje Clínico & Fichas con IA</title>
+  <title>CoVet — Para veterinarios y tutores</title>
   <meta name="description"
     content="Plataforma médica veterinaria: triaje clínico inteligente para tutores, primeros auxilios y dictado SOAP con IA para veterinarios.">
   <meta name="theme-color" content="#0d9488">
@@ -38,12 +38,17 @@
     .boot-title { font-size: 0.92rem; font-weight: 700; letter-spacing: -0.01em; }
     .boot-sub { font-size: 0.76rem; color: #64748b; }
     @keyframes covetBootSpin { to { transform: rotate(360deg); } }
+    html[data-boot-theme='dark'], html[data-boot-theme='dark'] body { background: #0b1120; color: #f1f5f9; }
+    html[data-boot-theme='dark'] #covet-boot-splash { background: radial-gradient(circle at 20% 20%, #0f172a 0%, #0b1120 65%); color: #f8fafc; }
+    html[data-boot-theme='dark'] .boot-sub { color: #94a3b8; }
   </style>
   <script>
     (function () {
       try {
         var params = new URLSearchParams(window.location.search);
-        var slug = (params.get('vet') || params.get('clinic') || 'dra-daniela-alcazar').toLowerCase().trim();
+        var savedTheme = localStorage.getItem('covet-theme') || localStorage.getItem('covet-vet-theme') || 'clinical-light';
+          if (savedTheme === 'clinical-dark') document.documentElement.setAttribute('data-boot-theme', 'dark');
+          var slug = (params.get('vet') || params.get('clinic') || 'dra-daniela-alcazar').toLowerCase().trim();
         var raw = localStorage.getItem('covet_brand_cache:' + slug);
         if (raw) {
           var b = JSON.parse(raw);
@@ -53,6 +58,7 @@
       } catch (_) {}
     })();
   </script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 
 <body class="theme-light" data-theme="clinical-light" data-active-view="client">
@@ -66,9 +72,6 @@
     <!-- Barra Superior de Control: Acceso Discreto Médico + Selector de Tema -->
     <header class="top-control-bar">
       <div class="top-bar-left">
-        <button class="btn-access-vet" id="btn-access-vet" title="Portal Clínico — Acceso Médico (Dra. Daniela Alcázar)">
-          <span class="mode-icon">🩺</span> Acceso Médico
-        </button>
         <button class="mode-btn mode-btn-admin hidden" id="btn-mode-admin" title="Panel Ejecutivo SuperAdmin Sasha" onclick="switchMainMode('admin')">
           <span class="mode-icon">⚡</span>
           <span class="mode-text">Sasha Admin</span>
@@ -76,9 +79,10 @@
       </div>
 
       <div class="top-bar-right">
-        <button class="theme-toggle-btn" id="btn-theme-toggle" title="Alternar Modo Clínico Claro / Oscuro" aria-label="Alternar Modo Clínico Claro / Oscuro">
-          <span class="theme-icon" id="theme-toggle-icon">🌙</span>
-        </button>
+        <button type="button" class="theme-toggle-btn theme-toggle-pill" id="btn-theme-toggle" title="Alternar Modo Claro / Oscuro" aria-label="Alternar Modo Claro / Oscuro">
+            <span class="theme-icon" id="theme-toggle-icon">🌙</span>
+            <span class="theme-toggle-label" id="theme-toggle-label">Modo oscuro</span>
+          </button>
       </div>
     </header>
 
@@ -95,13 +99,18 @@
             </svg>
           </div>
           <div class="trust-texts">
-            <span class="trust-title" id="client-header-brand-title">Dra. Daniela Alcázar</span>
+            <span class="trust-title" id="client-header-brand-title">Tu Clínica Veterinaria</span>
             <span class="trust-sub" id="client-header-brand-sub">Canino, Cuy, Conejo, Erizo, Felino, Hámster. Ley N° 21.719</span>
           </div>
         </div>
-        <div class="trust-status-pill">
-          <span class="live-dot"></span>
-          <span>Atención Activa 24/7</span>
+        <div class="client-header-actions-group">
+          <button type="button" class="btn-client-carnet-otp" id="btn-open-tutor-carnet-modal" title="Ver mi Carné Preventivo, Membresía y Recetas PDF">
+            <span>📋</span> <span>Mi Carné / Historial</span>
+          </button>
+          <div class="trust-status-pill">
+            <span class="live-dot"></span>
+            <span>Atención Activa 24/7</span>
+          </div>
         </div>
       </div>
 
@@ -110,57 +119,67 @@
         <!-- COLUMNA PRINCIPAL (IZQUIERDA PC / PRIMERO MÓVIL): ASISTENTE DE TRIAJE & AGENDA -->
         <div class="client-intent-hero stagger-item stagger-1" id="client-intent-hero">
           <div class="glass-panel client-canvas-card client-card-clean rare-card">
-            <div class="client-canvas-header">
-              <span class="client-eyebrow-label" id="daniela-main-heading">Orientación y Agenda en 45 segundos · <span class="js-brand-doctor-name">Dra. Daniela Alcázar</span></span>
-              <h1 class="client-main-title">¿Qué necesita tu mascota hoy?</h1>
-              <p class="client-main-subtitle" id="daniela-main-subheading">Habla o escribe sus síntomas. Evaluaré el nivel de prioridad, primeros auxilios y coordinaré tu visita a domicilio o telemedicina.</p>
+            <div class="client-canvas-header client-canvas-header-compact">
+              <span class="client-eyebrow-label" id="daniela-main-heading">Orientación y Agenda en 45 segundos · <span class="js-brand-doctor-name">tu médico veterinario</span></span>
+              <h1 class="client-main-title sr-only">¿Qué necesita tu mascota hoy?</h1>
+              <p class="client-main-subtitle sr-only" id="daniela-main-subheading">Habla o escribe sus síntomas. Evaluaré el nivel de prioridad, primeros auxilios y coordinaré tu visita a domicilio o telemedicina.</p>
             </div>
 
-            <!-- Botón Central de Micrófono -->
-            <div class="mic-central-wrapper mic-compact-wrapper">
-              <button class="btn-covet-mic" id="btn-covet-mic" title="Presiona para hablar" aria-label="Presiona para hablar">
-                <div class="mic-wave-ring"></div>
-                <div class="mic-wave-ring outer"></div>
-                <div class="mic-icon-inner">
-                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" x2="12" y1="19" y2="22" />
-                  </svg>
+            <!-- Escenario de Mascota Animada + Globo de Diálogo -->
+            <div class="client-mascot-hero-wrap" id="client-mascot-hero-wrap">
+              <div class="client-mascot-bubble" id="client-mascot-bubble" role="status" aria-live="polite">
+                <span id="client-mascot-bubble-text">Hola, soy el asistente de <span class="js-brand-doctor-name">tu veterinaria</span></span>
+              </div>
+              <div class="client-mascot-stage" id="client-mascot-stage" title="Toca para interactuar"></div>
+              <span class="client-intro-skip-hint hidden" id="client-intro-skip-hint">Toca la pantalla para ir directo</span>
+            </div>
+
+            <!-- Dos canales guiados por las patas: Izquierda (Audio) / Derecha (Texto) -->
+            <div class="client-guided-actions" id="client-guided-actions">
+              <div class="client-action-card client-action-voice" id="client-action-voice">
+                <span class="client-action-cue">🐾 Puedes hablarme aquí</span>
+                <div class="mic-central-wrapper mic-compact-wrapper">
+                  <button class="btn-covet-mic" id="btn-covet-mic" title="Presiona para hablar" aria-label="Presiona para hablar">
+                    <div class="mic-wave-ring"></div>
+                    <div class="mic-wave-ring outer"></div>
+                    <div class="mic-icon-inner">
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" x2="12" y1="19" y2="22" />
+                      </svg>
+                    </div>
+                  </button>
+                  <div class="mic-status-label" id="mic-status-label">Toca el micrófono y cuéntame qué le pasa</div>
                 </div>
-              </button>
-              <div class="mic-status-label" id="mic-status-label">Toca para dictar síntomas o escribe abajo</div>
+              </div>
+
+              <div class="client-action-card client-action-text" id="client-action-text">
+                <span class="client-action-cue">🐾 También puedes escribir si gustas</span>
+                <div class="client-input-bar">
+                  <input type="text" id="client-intent-input" class="client-input-field"
+                    placeholder="Ej: Mi perro está vomitando, necesito consulta...">
+                  <button class="btn-client-send" id="btn-client-send" title="Evaluar síntomas o agendar" aria-label="Evaluar síntomas o agendar">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                </div>
+                <span class="client-text-helper">Presiona Enter o la flecha para continuar</span>
+              </div>
             </div>
 
-            <!-- Barra de Texto Limpia -->
-            <div class="client-input-bar">
-              <input type="text" id="client-intent-input" class="client-input-field"
-                placeholder="Ej: Mi gato vomitó hoy o necesito control / vacuna a domicilio...">
-              <button class="btn-client-send" id="btn-client-send" title="Evaluar síntomas o agendar" aria-label="Evaluar síntomas o agendar">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <line x1="22" y1="2" x2="11" y2="13" />
-                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                </svg>
-              </button>
-            </div>
-
-            <!-- Accesos Directos Compactos -->
-            <div class="client-demo-chips">
-              <button type="button" class="intent-chip routine" data-intent="Necesito agendar consulta por Telemedicina">
-                <span>💻</span> Telemedicina
-              </button>
-              <button type="button" class="intent-chip routine" data-intent="Necesito agendar vacuna o control sano a domicilio">
-                <span>🏠</span> Visita a Domicilio
-              </button>
-              <button type="button" class="intent-chip danger" data-intent="Mi mascota presenta vómitos, decaimiento o dolor urgente">
-                <span>🚨</span> Evaluar Urgencia
-              </button>
-            </div>
+            <!-- Consentimiento explícito opcional IA (Art. 26 Ley 21.719) -->
+            <label class="client-hero-ia-consent" for="client-hero-consent-ia" style="display:flex;align-items:flex-start;gap:0.55rem;font-size:0.78rem;line-height:1.35;opacity:0.9;margin:0.55rem 0 0.25rem;cursor:pointer;text-align:left;">
+              <input type="checkbox" id="client-hero-consent-ia" style="margin-top:0.15rem;accent-color:var(--palette-primary, var(--teal-primary, #0D9488));">
+              <span><strong>Triaje asistido por IA (Opcional · Ley 21.719):</strong> autorizo procesar esta descripción con IA (Groq/Anthropic). Si no marcas esta casilla, evaluamos con reglas clínicas locales.</span>
+            </label>
 
             <!-- Nota Única Discreta de Guardia y Ética Clínica -->
             <div class="client-guard-footnote" id="night-weekend-guard-banner">
               <span id="night-guard-icon">🌙</span>
-              <span id="night-guard-text"><strong>Recepción 24/7:</strong> Reserva tu bloque en &lt; 1 min. El diagnóstico clínico definitivo es exclusivo de <span class="js-brand-doctor-name">Dra. Daniela Alcázar</span>.</span>
+              <span id="night-guard-text"><strong>Recepción 24/7:</strong> Reserva tu bloque en &lt; 1 min. El diagnóstico clínico definitivo es exclusivo de <span class="js-brand-doctor-name">tu médico veterinario</span>.</span>
             </div>
           </div>
         </div>
@@ -216,6 +235,48 @@
         </aside>
       </div>
 
+      <!-- BARRA SUPERIOR CON MASCOTA MINI ACOMPAÑANDO EN PASOS 2-4 (BLOQUE B) -->
+      <div class="client-companion-bar glass-panel hidden" id="client-companion-bar">
+        <div class="client-companion-mascot" id="client-companion-mascot"></div>
+        <div class="client-companion-copy">
+          <span class="client-companion-kicker">Asistente de <span class="js-brand-doctor-name">tu veterinaria</span></span>
+          <p class="client-companion-text" id="client-companion-text">Estoy aquí contigo paso a paso.</p>
+        </div>
+      </div>
+
+      <!-- PANTALLA 2: ELECCIÓN LIMPIA DE MODALIDAD (DOMICILIO VS TELEMEDICINA) -->
+      <div class="client-modality-stage hidden" id="client-modality-stage">
+        <div class="glass-panel client-modality-card rare-card">
+          <div class="modality-stage-top">
+            <button type="button" class="btn-stage-back-pill" id="btn-modality-back">← Volver</button>
+            <span class="modality-urgency-pill" id="modality-urgency-pill">Evaluación lista</span>
+          </div>
+
+          <div class="modality-stage-header">
+            <h2 class="modality-stage-title">¿Cómo prefieres que atendamos a tu mascota?</h2>
+            <p class="modality-stage-summary" id="modality-intent-summary">Selecciona una modalidad para continuar con tus datos y horario.</p>
+          </div>
+
+          <div class="modality-choice-grid">
+            <button type="button" class="modality-big-option" id="btn-choose-modality-domicilio" data-choice="DOMICILIO">
+              <span class="modality-option-badge" id="modality-badge-domicilio">🏠 ATENCIÓN EN CASA</span>
+              <span class="modality-option-title">Visita a Domicilio</span>
+              <span class="modality-option-desc">El veterinario acude a tu hogar sin estrés de traslado para tu mascota.</span>
+              <span class="modality-option-price" id="modality-price-domicilio">$25.000 CLP</span>
+              <span class="modality-option-cta">Elegir Domicilio →</span>
+            </button>
+
+            <button type="button" class="modality-big-option" id="btn-choose-modality-telemedicina" data-choice="TELEMEDICINA">
+              <span class="modality-option-badge" id="modality-badge-telemedicina">💻 VIDEOCONSULTA ONLINE</span>
+              <span class="modality-option-title">Telemedicina</span>
+              <span class="modality-option-desc">Evaluación por videollamada, orientación clínica y Receta Digital PDF.</span>
+              <span class="modality-option-price" id="modality-price-telemedicina">$15.000 CLP</span>
+              <span class="modality-option-cta">Elegir Telemedicina →</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- ESTADO 2: SKELETON SHIMMER DE EVALUACIÓN CLÍNICA (RARE UI LOADING STATE) -->
       <div class="client-evaluating-card glass-panel rare-card hidden" id="client-evaluating-card" aria-busy="true">
         <div class="rare-eval-header">
@@ -266,7 +327,7 @@
           </div>
           <p class="triage-recommendation-text" id="triage-recommendation-text">Evaluación preliminar lista para coordinar tu consulta.</p>
           <div class="triage-legal-nodiag-pill">
-            🛡️ <strong>Orientación Administrativa:</strong> El diagnóstico clínico definitivo lo realiza <span class="js-brand-doctor-name">Dra. Daniela Alcázar</span> en la consulta.
+            🛡️ <strong>Orientación Administrativa:</strong> El diagnóstico clínico definitivo lo realiza <span class="js-brand-doctor-name">tu médico veterinario</span> en la consulta.
           </div>
         </div>
 
@@ -489,7 +550,7 @@
             <a href="#" target="_blank" class="btn-zf-whatsapp-flow" id="btn-hold-whatsapp-flow">
               <span>📲</span> Coordinar Pago o Enviar Comprobante por WhatsApp
             </a>
-            <p class="pay-note">Reserva protegida por 15 minutos. Al confirmar se notifica de inmediato a <span class="js-brand-doctor-name">Dra. Daniela Alcázar</span> y accedes a los primeros auxilios.</p>
+            <p class="pay-note">Reserva protegida por 15 minutos. Al confirmar se notifica de inmediato a <span class="js-brand-doctor-name">tu médico veterinario</span> y accedes a los primeros auxilios.</p>
           </div>
         </div>
       </div>
@@ -544,8 +605,18 @@
           </button>
         </div>
       </div>
+    <!-- BLOQUE C: WIDGET FLOTANTE PERSISTENTE DE MEMBRESÍA (PC Y MÓVIL) -->
+      <div class="floating-membership-widget" id="floating-membership-widget">
+        <button type="button" class="floating-membership-btn" id="btn-floating-subscribe-modal" aria-label="Ver Membresía Cuidado Continuo">
+          <span class="floating-mem-icon" aria-hidden="true">🛡️</span>
+          <span class="floating-mem-copy">
+            <strong>Membresía $8.990/mes</strong>
+            <small>Vacunas anuales + 1 visita gratis</small>
+          </span>
+          <span class="floating-mem-cta">Suscribir</span>
+        </button>
+      </div>
     </section>
-
 
     <!-- ======================================================= -->
     <!-- VISTA 2: PANEL CLÍNICO DEL VETERINARIO (VET MODE)       -->
@@ -571,18 +642,6 @@
               title="Contrato de Encargo de Tratamiento de Datos Ley 21.719">
               <span class="dpa-icon">🛡️</span> <span id="vet-dpa-label">Escudo Ley 21.719</span>
             </button>
-            <button type="button" class="btn-sun-mode-toggle" id="btn-toggle-sun-mode"
-              title="Modo Terreno Alto Contraste (Sol Directo)">
-              <span id="sun-mode-icon">☀️</span> <span id="sun-mode-label">Sol Directo</span>
-            </button>
-            <div class="status-pill" id="backend-status-pill" title="Servidor VPS Hetzner">
-              <span class="status-dot pulsing"></span>
-              <span id="backend-status-text">Conectando Backend...</span>
-            </div>
-            <div class="status-pill db-pill" id="db-status-pill" title="Base de Datos Relacional">
-              <span class="db-icon">🗄️</span>
-              <span id="db-status-text">PostgreSQL 16</span>
-            </div>
           </div>
         </div>
 
@@ -697,7 +756,7 @@
                   </div>
                   <div class="input-group">
                     <label for="tech-profesional-responsable">🩺 Médico de Turno / Atiende</label>
-                    <input type="text" id="tech-profesional-responsable" placeholder="Ej: Dra. Daniela Alcázar / Dr. Turno"
+                    <input type="text" id="tech-profesional-responsable" placeholder="Ej: Dra. Nombre Apellido / Dr. de Turno"
                       class="glass-input">
                   </div>
                 </div>
@@ -831,7 +890,7 @@
               </div>
 
               <h2 id="processing-step-title">Procesando Dictado Clínico</h2>
-              <p id="processing-step-desc">Enviando audio al servidor seguro en Hetzner...</p>
+              <p id="processing-step-desc">Enviando audio al servidor seguro...</p>
 
               <div class="progress-bar-container">
                 <div class="progress-bar-fill" id="processing-bar-fill" style="width: 15%;"></div>
@@ -866,7 +925,7 @@
                 <div class="review-title-box">
                   <span class="badge-tag green">✨ READY FOR REVIEW</span>
                   <h2>Verificar Ficha Clínica SOAP</h2>
-                  <p>Revisa y edita los datos antes de guardarlos en PostgreSQL y despachar el resumen por WhatsApp.</p>
+                  <p>Revisa y edita los datos antes de guardar la ficha clínica y despachar el resumen por WhatsApp.</p>
                 </div>
                 <div class="review-header-actions">
                   <button type="button" class="btn-tts-listen" id="btn-tts-soap"
@@ -915,7 +974,7 @@
                   <div class="form-grid-2" style="margin-top: 0.75rem;">
                     <div class="input-group">
                       <label for="review-profesional-responsable">🩺 Profesional que Atiende / Firma esta Ficha *</label>
-                      <input type="text" id="review-profesional-responsable" placeholder="Ej: Dra. Daniela Alcázar / Dr. de Turno"
+                      <input type="text" id="review-profesional-responsable" placeholder="Ej: Dra. Nombre Apellido / Dr. de Turno"
                         class="glass-input">
                     </div>
                   </div>
@@ -1074,7 +1133,7 @@
               <div class="kpi-info">
                 <span class="kpi-label">Citas Programadas</span>
                 <h3 class="kpi-value" id="kpi-citas-count">0</h3>
-                <span class="kpi-trend">En PostgreSQL</span>
+                <span class="kpi-trend">Sincronizado</span>
               </div>
             </div>
             <div class="kpi-card">
@@ -1160,7 +1219,7 @@
                     placeholder="Ej: Control de vacunas y chequeo"></textarea>
                 </div>
                 <button type="submit" class="btn-submit" id="btn-submit-appointment">
-                  <span>Guardar Cita en PostgreSQL</span>
+                  <span>Guardar Cita</span>
                 </button>
               </form>
             </section>
@@ -1326,12 +1385,15 @@
 
           <div class="dashboard-grid" style="margin-bottom: 1.25rem;">
             <!-- Tarjeta 3: Crear / Subir / Aprobar Láminas Educativas (50 Plantillas + Opción C) -->
-            <section class="panel-card glass-panel">
-              <div class="panel-header">
-                <h2>🖼️ Biblioteca de Láminas Educativas (50 Pre-cargadas)</h2>
-                <p>Revisa, edita y aprueba las láminas que quieras activar para tus tutores, o sube/crea nuevas con tu firma.</p>
+            <section class="panel-card glass-panel edu-library-card">
+              <div class="panel-header edu-library-header">
+                <div>
+                  <h2>🖼️ Biblioteca de Láminas Educativas</h2>
+                  <p>Filtra, previsualiza, edita o aprueba las láminas que se enviarán automáticamente a tus tutores.</p>
+                </div>
+                <button type="button" id="btn-toggle-edu-form" class="btn-outline-small edu-new-btn">➕ Nueva lámina</button>
               </div>
-              <form id="form-edu-card" class="clean-form" onsubmit="return false;">
+              <form id="form-edu-card" class="clean-form edu-collapsible-form hidden" onsubmit="return false;">
                 <input type="hidden" id="edu-card-edit-id" value="">
                 <div class="form-row">
                   <div class="form-group">
@@ -1374,8 +1436,8 @@
 
               <div id="edu-filter-bar" style="margin-top:1.1rem; padding-top:0.9rem; border-top:1px solid var(--glass-border, rgba(148,163,184,0.25));">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
-                  <span id="edu-cards-stats" style="font-size:0.84rem; font-weight:700;">Cargando biblioteca...</span>
-                  <button type="button" id="btn-approve-visible-edu" class="btn-outline-small"
+                  <div class="edu-toolbar-top"><input type="search" id="edu-search-input" class="edu-search-input" placeholder="🔎 Buscar por título, código (ej. C1) o palabra clave..." autocomplete="off"><span id="edu-cards-stats" class="edu-cards-stats">Cargando biblioteca...</span></div>
+                  <button type="button" id="btn-approve-visible-edu" class="btn-outline-small hidden vet-admin-hidden-el" data-hidden-label="Botón: Aprobar esta vista (Láminas)"
                     style="padding:0.35rem 0.7rem; background:rgba(16,185,129,0.12); color:#059669; border-color:rgba(16,185,129,0.4); font-weight:700;">
                     ✅ Aprobar esta vista
                   </button>
@@ -1391,15 +1453,17 @@
                   <button type="button" class="btn-outline-small edu-filter-status-btn" data-edu-status="approved">✅ Aprobadas</button>
                 </div>
               </div>
-              <div id="edu-cards-gallery" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap:0.75rem;"></div>
+              <div id="edu-cards-gallery" class="edu-cards-grid"></div>
+              <div id="edu-pagination-bar" class="edu-pagination-bar hidden"></div>
             </section>
 
             <!-- Tarjeta 4: Bloqueo Puntual por Paciente (Indicaciones Obligatorias) -->
-            <section class="panel-card glass-panel">
+            <section class="panel-card glass-panel edu-block-card">
               <div class="panel-header">
                 <h2>🔒 Bloqueo Puntual por Paciente</h2>
                 <p>Por defecto tus láminas llegan a todos. Si bloqueas una a un paciente especial, escribe qué responder en su lugar.</p>
               </div>
+              <div class="edu-block-layout">
               <form id="form-patient-block" class="clean-form" onsubmit="return false;">
                 <div class="form-row">
                   <div class="form-group">
@@ -1424,12 +1488,16 @@
                 </div>
                 <button type="submit" id="btn-save-patient-block" class="btn-submit" style="background:#be185d;">🔒 Bloquear Lámina y Guardar Indicaciones</button>
               </form>
-              <div id="patient-blocks-list" style="margin-top:1rem; display:flex; flex-direction:column; gap:0.55rem;"></div>
+              <div class="edu-blocks-col">
+                <div class="edu-blocks-col-title">📋 Bloqueos activos</div>
+                <div id="patient-blocks-list" class="edu-blocks-list"></div>
+              </div>
+              </div>
             </section>
           </div>
 
           <!-- Guías de Uso del Médico (Obligatoria + Manual Completo) -->
-          <div class="dashboard-grid">
+          <div class="dashboard-grid edu-guides-grid">
             <section class="panel-card glass-panel" style="border-left:4px solid #e91e63;">
               <div class="panel-header">
                 <h2>⚠️ 1. Reglas Básicas Obligatorias (Memorizar)</h2>
@@ -1459,43 +1527,116 @@
             <!-- ======================================================= -->
             <!-- PANEL DE CONFIGURACIÓN DE MARCA (MÉDICO AUTENTICADO)     -->
             <!-- ======================================================= -->
-            <section class="panel-card glass-panel" id="vet-branding-config-panel" style="border-left:4px solid var(--teal-primary, #0d9488); display:none;">
-              <div class="panel-header" style="display:flex; align-items:center; justify-content:space-between; gap:1rem;">
-                <div>
-                  <h2>🎨 Identidad Visual de tu Clínica</h2>
-                  <p>Personaliza colores y silueta de tu portal Clínica White-Label.</p>
-                </div>
-                <button type="button" class="btn-close-modal" id="btn-close-vet-branding-panel" title="Cerrar panel">&times;</button>
-              </div>
-
-              <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1rem; align-items:start;">
-                <!-- Paletas -->
-                <div style="background:rgba(15,23,42,0.03); border:1px solid var(--border-glass); border-radius:12px; padding:1rem;">
-                  <div style="font-weight:700; color:var(--teal-primary, #0d9488); margin-bottom:0.75rem; font-size:0.9rem;">🎨 Paleta de Colores</div>
-                  <div id="vet-palette-grid" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+                          <!-- ======================================================= -->
+              <!-- ESTUDIO INTERACTIVO DE MARCA (MÉDICO AUTENTICADO)        -->
+              <!-- ======================================================= -->
+              <section class="panel-card glass-panel vet-studio-panel" id="vet-branding-config-panel" style="display:none;">
+                <div class="vet-studio-header">
+                  <div>
+                    <span class="vet-studio-eyebrow">✨ ESTUDIO DE MARCA INTERACTIVO</span>
+                    <h2>Diseña tu Portal Clínico en Vivo</h2>
+                    <p>Elige un frasco de color y tu mascota 3D, mira el celular en tiempo real y empaca tu link listo para compartir.</p>
+                  </div>
+                  <button type="button" class="btn-close-modal" id="btn-close-vet-branding-panel" title="Cerrar estudio">&times;</button>
                 </div>
 
-                <!-- Siluetas -->
-                <div style="background:rgba(15,23,42,0.03); border:1px solid var(--border-glass); border-radius:12px; padding:1rem;">
-                  <div style="font-weight:700; color:var(--teal-primary, #0d9488); margin-bottom:0.75rem; font-size:0.9rem;">🐾 Silueta de Mascota</div>
-                  <div id="vet-silhouette-grid" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+                <div class="vet-studio-workspace" id="vet-studio-workspace">
+                  <!-- Columna Izquierda: 5 Frascos de Color -->
+                  <div class="vet-studio-tray">
+                    <div class="vet-studio-tray-title">🎨 Paletas Clínicas (5)</div>
+                    <div id="vet-palette-grid" class="vet-studio-jars-grid"></div>
+                  </div>
+
+                  <!-- Centro: Mockup de Celular Interactivo + Caja de Lanzamiento -->
+                  <div class="vet-studio-center">
+                    <div class="vet-studio-phone" id="vet-studio-phone">
+                      <div class="vet-studio-splash" id="vet-studio-splash"></div>
+                      <div class="vet-studio-phone-notch"></div>
+
+                      <div class="vet-studio-phone-topbar" id="vet-studio-phone-header">
+                        <span class="vet-studio-phone-doc" id="vet-studio-phone-doctor">Tu Clínica</span>
+                        <span class="vet-studio-phone-pill" id="vet-studio-phone-badge-247">● 24/7</span>
+                      </div>
+
+                      <div class="vet-studio-phone-body">
+                        <div class="vet-studio-phone-bubble" id="vet-studio-phone-bubble">
+                          Hola, soy el asistente de <strong id="vet-studio-bubble-doc">tu clínica</strong>
+                        </div>
+                        <div class="vet-studio-phone-mascot" id="vet-studio-phone-mascot"></div>
+
+                        <div class="vet-studio-phone-channels">
+                          <div class="vet-studio-mini-chan">
+                            <span class="vet-studio-mini-mic">🎙️</span>
+                            <small>Hablar</small>
+                          </div>
+                          <div class="vet-studio-mini-chan">
+                            <span class="vet-studio-mini-input">Escribir...</span>
+                          </div>
+                        </div>
+
+                        <div class="vet-studio-phone-float-mem" id="vet-studio-phone-mem-pill">
+                          <span>🛡️ Membresía $8.990</span>
+                          <span class="vet-studio-mem-tag">Suscribir</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Overlay de Caja Sellada tras Guardar y Empacar -->
+                    <div class="vet-studio-box-overlay hidden" id="vet-studio-box-overlay">
+                      <div class="vet-studio-box-card" id="vet-studio-box-card">
+                        <span class="vet-studio-box-seal">📦 PORTAL EMPACADO Y GUARDADO EN BD</span>
+                        <h3 id="vet-studio-box-title">¡Tu clínica está lista!</h3>
+                        <div class="vet-studio-box-qr-wrap">
+                          <img id="vet-studio-box-qr" class="vet-studio-box-qr" alt="Código QR de tu portal" />
+                        </div>
+                        <div class="vet-studio-box-url-row">
+                          <code id="vet-studio-box-url">?vet=tu-clinica</code>
+                          <button type="button" id="btn-vet-studio-copy-url" class="btn-vet-studio-copy">📋 Copiar</button>
+                        </div>
+                        <div class="vet-studio-box-actions">
+                          <button type="button" id="btn-vet-studio-open-portal" class="btn-vet-brand-save">👁️ Abrir Portal Tutor</button>
+                          <button type="button" id="btn-vet-studio-reopen" class="btn-vet-brand-secondary">✏️ Seguir editando</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Columna Derecha: 3 Mascotas 3D + Módulos en Vista Previa -->
+                  <div class="vet-studio-tray">
+                    <div class="vet-studio-tray-title" id="vet-studio-mascots-title">🐾 Mascotas 3D</div>
+                    <div id="vet-silhouette-grid" class="vet-studio-mascots-grid"></div>
+
+                    <div class="vet-studio-tray-title" style="margin-top:0.9rem;">🧩 Elementos en Vista Previa</div>
+                    <div class="vet-studio-toggles">
+                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-mem" data-target="mem">
+                        <span>🛡️ Membresía flotante</span>
+                        <span class="vet-toggle-dot">ON</span>
+                      </button>
+                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-247" data-target="247">
+                        <span>🌙 Badge Recepción 24/7</span>
+                        <span class="vet-toggle-dot">ON</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <div style="margin-top:1rem; display:flex; gap:0.75rem; justify-content:flex-start;">
-                <button type="button" id="btn-vet-save-branding" class="btn-action-primary" style="padding:0.75rem 1.5rem;">
-                  💾 Guardar Identidad en BD
-                </button>
-                <button type="button" id="btn-vet-load-branding" class="btn-action-outline" style="padding:0.75rem 1.5rem; border:1px solid var(--border-glass); background:transparent; color:inherit; cursor:pointer;">
-                  ↻ Cargar Actual
-                </button>
-                <span id="vet-branding-status" style="font-size:0.8rem; color:var(--text-dim); margin-left:auto;"></span>
-              </div>
+                <!-- Barra inferior de acciones -->
+                <div class="vet-studio-footer">
+                  <div class="vet-studio-footer-left">
+                    <button type="button" id="btn-vet-save-branding" class="btn-vet-studio-pack">
+                      📦 Empacar y Publicar Portal
+                    </button>
+                    <button type="button" id="btn-vet-load-branding" class="btn-vet-brand-secondary">
+                      ↻ Recargar Actual
+                    </button>
+                    <button type="button" id="btn-vet-open-client-preview" class="btn-vet-brand-secondary">
+                      👁️ Ver Portal Tutor
+                    </button>
+                  </div>
+                  <span id="vet-branding-status" class="vet-branding-status-text"></span>
+                </div>
 
-              <div style="margin-top:0.75rem; font-size:0.8rem; color:var(--text-dim); background:rgba(233,30,99,0.08); border:1px solid rgba(233,30,99,0.15); border-radius:8px; padding:0.75rem;">
-                <strong>Nota:</strong> solo tu clínica autenticada puede modificar estos datos. Los cambios se reflejan inmediatamente en el portal del tutor (<code>?vet=tu-slug</code>) y se guardan en PostgreSQL (tabla <code>clinicas_marca</code>).
-              </div>
-            </section>
+              </section>
           </div>
         </section>
       </main>
@@ -1517,6 +1658,23 @@
           </button>
         </div>
       </div>
+
+      <!-- Panel SuperAdmin: Elementos ocultos de sesiones veterinarias -->
+      <section class="panel-card glass-panel" id="admin-hidden-elements-card" style="margin: 1rem 0 1.25rem; border-left: 4px solid #6366f1;">
+        <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+          <div>
+            <h3 style="margin:0;">👁️ Elementos Ocultos de Sesiones Veterinarias</h3>
+            <p style="margin:0.25rem 0 0; font-size:0.86rem; color:var(--text-dim);">
+              Controles ocultos en <code>?view=vet</code> para todas las clínicas. Desde aquí puedes auditarlos o mostrarlos solo en tu navegador.
+            </p>
+          </div>
+          <label style="display:inline-flex; align-items:center; gap:0.5rem; font-size:0.84rem; font-weight:700; cursor:pointer; padding:0.45rem 0.85rem; border-radius:999px; border:1px solid rgba(99,102,241,0.35); background:rgba(99,102,241,0.10);">
+            <input type="checkbox" id="chk-admin-show-hidden-vet-ui">
+            <span>Mostrar ocultos en ?view=vet (este navegador)</span>
+          </label>
+        </div>
+        <div id="admin-hidden-elements-list" style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.75rem;"></div>
+      </section>
 
       <!-- Métricas Clave SaaS -->
       <div class="admin-kpi-grid">
@@ -1793,7 +1951,36 @@
             </div>
           </div>
 
-          <!-- Pines GPS WhatsApp (Clínica / Retiro y Urgencias 24h Aliadas) -->
+          <!-- Paleta Curada y Mascota Asistente (SuperAdmin) -->
+            <div class="branding-form-grid" style="margin-top: 0.75rem;">
+              <div class="brand-form-group">
+                <label for="brand-select-palette">🎨 Paleta de Colores Curada (Portal Tutor)</label>
+                <select id="brand-select-palette" class="clinical-input">
+                  <option value="bosque-clinico">Bosque Clínico (Teal)</option>
+                  <option value="mar-valpo">Mar Valparaíso (Azul Profundo)</option>
+                  <option value="terracota-calida">Terracota Cálida (Ámbar/Cobre)</option>
+                  <option value="lavanda-serena">Lavanda Serena (Violeta)</option>
+                  <option value="grafito-minimal">Grafito Minimal (Slate)</option>
+                </select>
+                <small class="brand-field-hint">Define la paleta completa de la portada, tarjetas y botones del tutor.</small>
+              </div>
+              <div class="brand-form-group">
+                <label for="brand-select-silhouette">🐾 Mascota Asistente (3D / Animada)</label>
+                <select id="brand-select-silhouette" class="clinical-input">
+                  <option value="gato">Gato</option>
+                  <option value="perro">Perro</option>
+                  <option value="pato">Pato</option>
+                  <option value="conejo">Conejo</option>
+                  <option value="cuy">Cuy</option>
+                  <option value="hamster">Hámster</option>
+                  <option value="erizo">Erizo</option>
+                  <option value="tortuga">Tortuga</option>
+                </select>
+                <small class="brand-field-hint">Especie animada que recibe al tutor al abrir el link de esta clínica.</small>
+              </div>
+            </div>
+
+            <!-- Pines GPS WhatsApp (Clínica / Retiro y Urgencias 24h Aliadas) -->
           <div class="branding-form-grid" style="margin-top: 0.75rem;">
             <div class="brand-form-group">
               <label for="brand-input-clinic-pin-coords">📍 Pin Clínica o Punto de Retiro (Opcional)</label>
@@ -2032,47 +2219,101 @@
     <!-- ======================================================= -->
     <!-- VISTA 2 / PORTAL DE ACCESO EXCLUSIVO (LOGIN CERRADO VET) -->
     <!-- ======================================================= -->
-    <div class="modal-backdrop hidden" id="modal-vet-pin">
-      <div class="glass-panel modal-pin-card daniela-login-portal-card">
+    <div class="modal-backdrop hidden" id="modal-vet-pin" data-lenis-prevent>
+      <div class="glass-panel modal-pin-card daniela-login-portal-card" data-lenis-prevent>
+        <div class="vet-login-top-nav"><a href="/#vet" class="vet-login-back-link">← Volver a CoVet</a></div>
         <div class="modal-pin-header">
           <div class="daniela-login-lock-badge">🔒 ACCESO INTERNO CERRADO</div>
           <span class="pin-shield-icon">🩺</span>
-          <h3 id="vet-portal-login-title">Portal Clínico - Acceso Exclusivo Dra. Daniela Alcázar</h3>
+          <h3 id="vet-portal-login-title">Portal clínico para medic@s</h3>
           <p>Autenticación médica restringida. Ingresa tus credenciales clínicas para acceder al dictado SOAP con IA,
             agenda e historial.</p>
         </div>
 
-        <form id="form-vet-exclusive-login" class="daniela-login-form" onsubmit="return false;">
-          <div class="daniela-login-field">
-            <label for="input-vet-login-email">Email Profesional *</label>
-            <input type="email" id="input-vet-login-email" class="clinical-input" placeholder="daniela@alcazarvet.cl"
-              value="daniela@alcazarvet.cl" required autocomplete="username">
+                  <!-- Google Sign-In (Lista blanca cerrada por clínica) -->
+          <div class="vet-google-auth-wrap hidden" id="vet-google-auth-wrap">
+            <div id="vet-google-signin-btn" class="vet-google-btn-slot"></div>
+            <div class="vet-google-divider"><span>o ingresa con tu correo</span></div>
           </div>
 
-          <div class="daniela-login-field">
-            <label for="input-vet-login-password">Contraseña *</label>
-            <input type="password" id="input-vet-login-password" class="clinical-input font-mono"
-              placeholder="••••••••••••" required autocomplete="current-password">
-          </div>
+          <form id="form-vet-exclusive-login" class="daniela-login-form" onsubmit="return false;">
+            <div class="daniela-login-field">
+              <label for="input-vet-login-email">Email *</label>
+              <input type="email" id="input-vet-login-email" class="clinical-input" placeholder="correo@clinica.cl"
+                value="" required autocomplete="username">
+            </div>
 
-          <div class="pin-error-text hidden" id="pin-error-text">
-            Credenciales inválidas. Verifica tu correo y contraseña de acceso exclusivo.
-          </div>
+            <div class="daniela-login-field">
+              <label for="input-vet-login-password">Contraseña *</label>
+              <div class="password-field-wrap">
+                <input type="password" id="input-vet-login-password" class="clinical-input font-mono"
+                  placeholder="••••••••••••" required autocomplete="current-password">
+                <button type="button" class="btn-toggle-pw-eye" data-target="input-vet-login-password" aria-label="Mostrar u ocultar contraseña" title="Mostrar / ocultar">👁️</button>
+              </div>
+              <div class="forgot-pw-row">
+                <button type="button" class="btn-forgot-pw-link" id="btn-vet-forgot-password">¿Olvidaste tu clave?</button>
+              </div>
+            </div>
 
-          <div class="pin-actions-wrap">
-            <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-vet-pin">
-              Ingresar al sistema
-            </button>
-            <button type="button" class="btn-login-back-client" id="btn-login-back-client">
-              ← Volver a la Página Pública de Clientes
-            </button>
-          </div>
+            <div class="pin-error-text hidden" id="pin-error-text">
+              Credenciales inválidas. Verifica tu correo y contraseña de acceso exclusivo.
+            </div>
 
-          <div class="daniela-login-closed-note">
-            <span>🛡️ Entrada cerrada de uso interno exclusivo · Sin registro público · Protegido bajo Ley N°
-              21.719</span>
+            <div class="pin-actions-wrap">
+              <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-vet-pin">
+                Ingresar al sistema
+              </button>
+            </div>
+
+            <div class="daniela-login-closed-note">
+              <span>🛡️ Entrada cerrada de uso interno exclusivo · Sin registro público · Protegido bajo Ley N°
+                21.719</span>
+            </div>
+          </form>
+
+          <!-- Flujo in-place: ¿Olvidaste tu clave? (OTP 6 dígitos Email + WhatsApp) -->
+          <div class="vet-reset-panel hidden" id="vet-forgot-password-panel">
+            <div class="vet-reset-step" id="vet-reset-step-request">
+              <p class="vet-reset-desc">
+                Ingresa tu <strong>correo profesional registrado</strong>. Te enviaremos un código de 6 dígitos por <strong>Email y WhatsApp</strong> para crear una nueva clave.
+              </p>
+              <form id="form-vet-forgot-request" class="daniela-login-form" onsubmit="return false;">
+                <div class="daniela-login-field">
+                  <label for="input-vet-forgot-email">Email *</label>
+                  <input type="email" id="input-vet-forgot-email" class="clinical-input" placeholder="correo@clinica.cl" required>
+                </div>
+                <div class="pin-error-text hidden" id="vet-forgot-error"></div>
+                <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-vet-forgot-send">
+                  📩 Enviar código de 6 dígitos
+                </button>
+                <button type="button" class="btn-forgot-back-link" id="btn-vet-forgot-cancel">← Volver a iniciar sesión</button>
+              </form>
+            </div>
+
+            <div class="vet-reset-step hidden" id="vet-reset-step-confirm">
+              <p class="vet-reset-desc" id="vet-reset-confirm-hint">
+                Ingresa el código de 6 dígitos que enviamos a tu Email y WhatsApp y define tu nueva contraseña.
+              </p>
+              <form id="form-vet-reset-confirm" class="daniela-login-form" onsubmit="return false;">
+                <div class="daniela-login-field">
+                  <label for="input-vet-reset-code">Código de 6 dígitos *</label>
+                  <input type="text" id="input-vet-reset-code" class="clinical-input font-mono tutor-otp-code-input" inputmode="numeric" maxlength="6" placeholder="000000" required>
+                </div>
+                <div class="daniela-login-field">
+                  <label for="input-vet-reset-password">Nueva contraseña (mín. 6 caracteres) *</label>
+                  <div class="password-field-wrap">
+                    <input type="password" id="input-vet-reset-password" class="clinical-input font-mono" placeholder="Nueva contraseña" minlength="6" required>
+                    <button type="button" class="btn-toggle-pw-eye" data-target="input-vet-reset-password" aria-label="Mostrar u ocultar contraseña" title="Mostrar / ocultar">👁️</button>
+                  </div>
+                </div>
+                <div class="pin-error-text hidden" id="vet-reset-error"></div>
+                <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-vet-reset-save">
+                  ✓ Guardar nueva contraseña
+                </button>
+                <button type="button" class="btn-forgot-back-link" id="btn-vet-reset-back">← Volver a iniciar sesión</button>
+              </form>
+            </div>
           </div>
-        </form>
       </div>
     </div>
 
@@ -2088,12 +2329,14 @@
         <form id="form-admin-auth" class="daniela-login-form" onsubmit="return false;">
           <div class="daniela-login-field">
             <label for="input-admin-key">Admin Key *</label>
-            <input type="password" id="input-admin-key" class="clinical-input font-mono" placeholder="Ingresa ADMIN_API_KEY..." required autocomplete="current-password">
+            <div class="password-field-wrap">
+              <input type="password" id="input-admin-key" class="clinical-input font-mono" placeholder="Ingresa ADMIN_API_KEY..." required autocomplete="current-password">
+              <button type="button" class="btn-toggle-pw-eye" data-target="input-admin-key" aria-label="Mostrar u ocultar clave" title="Mostrar / ocultar">👁️</button>
+            </div>
           </div>
           <div class="pin-error-text hidden" id="admin-auth-error">Llave administrativa inválida.</div>
           <div class="pin-actions-wrap">
             <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-submit-admin-auth">Verificar y Entrar</button>
-            <button type="button" class="btn-login-back-client" id="btn-admin-auth-back">← Volver a Vista Cliente</button>
           </div>
         </form>
       </div>
@@ -2106,16 +2349,104 @@
       <div class="glass-panel modal-privacy-card daniela-subscribe-modal-card">
         <div class="modal-privacy-header">
           <div class="privacy-icon-pill"
-            style="background: rgba(233, 30, 99, 0.12); color: #e91e63; border-color: rgba(233, 30, 99, 0.3);">
+            style="background: color-mix(in srgb, var(--teal-primary, #0D9488) 12%, #ffffff); color: var(--teal-primary, #0D9488); border-color: color-mix(in srgb, var(--teal-primary, #0D9488) 32%, transparent);">
             💖 MEMBRESÍA CUIDADO CONTINUO · $8.990/MES
           </div>
-          <h3>Suscribir a mi mascota con la Dra. Daniela Alcázar</h3>
+          <h3>Suscribir a mi mascota con <span class="js-brand-doctor-name">tu médico veterinario</span></h3>
           <button type="button" class="btn-close-modal" id="btn-close-subscribe-modal"
             title="Cerrar modal">&times;</button>
         </div>
 
         <div class="modal-privacy-body">
-          <form id="form-subscribe-membership" class="daniela-subscribe-form">
+          <!-- BLOQUE 2: ARMADOR INTERACTIVO DE CARNÉ DIGITAL (2 PASOS) -->
+            <div class="carnet-builder-wrap" id="carnet-builder-wrap">
+              <div class="carnet-studio-grid" id="carnet-studio-grid">
+                <!-- Izquierda: Carné en vivo + Medidor de ahorro -->
+                <div class="carnet-card-stage">
+                  <div class="carnet-live-card" id="carnet-live-card">
+                    <div class="carnet-holo-sweep" id="carnet-holo-sweep"></div>
+                    <div class="carnet-card-top">
+                      <div>
+                        <span class="carnet-card-kicker">CARNÉ PREVENTIVO 24/7</span>
+                        <strong class="carnet-card-clinic js-brand-doctor-name" id="carnet-card-clinic">Tu Clínica Veterinaria</strong>
+                      </div>
+                      <span class="carnet-card-status" id="carnet-card-status">ARMANDO...</span>
+                    </div>
+
+                    <div class="carnet-card-main">
+                      <div class="carnet-pet-avatar" id="carnet-pet-avatar">🐶</div>
+                      <div class="carnet-pet-info">
+                        <div class="carnet-pet-name" id="carnet-pet-name">Tu Mascota</div>
+                        <div class="carnet-pet-meta" id="carnet-pet-meta">Canino · Plan Cuidado Continuo</div>
+                        <div class="carnet-pet-folio font-mono" id="carnet-pet-folio">FOLIO: PENDIENTE</div>
+                      </div>
+                    </div>
+
+                    <div class="carnet-stamps-bar" id="carnet-stamps-bar">
+                      <span class="carnet-stamp-slot" data-stamp="vacuna">💉 Vacuna Anual</span>
+                      <span class="carnet-stamp-slot" data-stamp="rabia">🛡️ Antirrábica</span>
+                      <span class="carnet-stamp-slot" data-stamp="domicilio">🏠 1 Visita Gratis</span>
+                      <span class="carnet-stamp-slot" data-stamp="descuento">⚡ 20% OFF + Alertas</span>
+                    </div>
+                  </div>
+
+                  <div class="carnet-savings-meter">
+                    <div>
+                      <small>Valor anual cubierto</small>
+                      <strong id="carnet-savings-value">$0 CLP</strong>
+                    </div>
+                    <div class="carnet-savings-right">
+                      <span class="carnet-savings-pill" id="carnet-savings-pill">0/4 sellos estampados</span>
+                      <small>Plan: $8.990 / mes</small>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Derecha (Paso 1): Controles táctiles del Armador -->
+                <div class="carnet-step1-controls" id="carnet-step1-controls">
+                  <div class="carnet-quick-field">
+                    <label for="carnet-quick-name">1. Nombre de tu mascota</label>
+                    <input type="text" id="carnet-quick-name" class="clinical-input" placeholder="Ej: Salem, Canela, Milo..." autocomplete="off" />
+                  </div>
+
+                  <div class="carnet-quick-field">
+                    <label>2. Especie</label>
+                    <div class="carnet-species-pills" id="carnet-species-pills">
+                      <button type="button" class="carnet-sp-pill active" data-species="Canino">🐶 Perro</button>
+                      <button type="button" class="carnet-sp-pill" data-species="Felino">🐱 Gato</button>
+                      <button type="button" class="carnet-sp-pill" data-species="Conejo">🐰 Conejo</button>
+                      <button type="button" class="carnet-sp-pill" data-species="Cuy">🐹 Cuy</button>
+                      <button type="button" class="carnet-sp-pill" data-species="Erizo">🦔 Erizo</button>
+                    </div>
+                  </div>
+
+                  <div class="carnet-quick-field">
+                    <div class="carnet-controls-head">
+                      <label style="margin:0;">3. Toca para estampar tus 4 beneficios</label>
+                      <button type="button" class="carnet-stamp-all-link" id="btn-carnet-stamp-all">✨ Estampar todos</button>
+                    </div>
+                    <div class="carnet-stamp-buttons" id="carnet-stamp-buttons">
+                      <button type="button" class="carnet-stamp-btn" data-stamp="vacuna" data-value="25000">💉 Óctuple / Triple <small>+$25.000</small></button>
+                      <button type="button" class="carnet-stamp-btn" data-stamp="rabia" data-value="15000">🛡️ Antirrábica <small>+$15.000</small></button>
+                      <button type="button" class="carnet-stamp-btn" data-stamp="domicilio" data-value="25000">🏠 1 Visita Domicilio <small>+$25.000</small></button>
+                      <button type="button" class="carnet-stamp-btn" data-stamp="descuento" data-value="18000">⚡ 20% OFF + Alertas <small>+$18.000</small></button>
+                    </div>
+                  </div>
+
+                  <button type="button" class="btn-carnet-laminate-cta" id="btn-carnet-go-step2">
+                    🪪 Plastificar y Continuar con mis Datos →
+                  </button>
+                </div>
+              </div>
+
+              <!-- Barra de regreso cuando el tutor está en Paso 2 -->
+              <div class="carnet-step2-bar hidden" id="carnet-step2-bar">
+                <button type="button" class="btn-stage-back-pill" id="btn-carnet-back-step1">← Volver al Armador de Carné</button>
+                <span class="carnet-step2-hint">Paso 2 de 2 · Completa tus datos para emitir el folio oficial</span>
+              </div>
+            </div>
+
+            <form id="form-subscribe-membership" class="daniela-subscribe-form">
             <div class="form-grid-2">
               <div class="clinical-field">
                 <label for="sub-tutor-nombre">Tu Nombre y Apellido *</label>
@@ -2131,8 +2462,8 @@
 
             <div class="form-grid-2" style="margin-top: 0.75rem;">
               <div class="clinical-field">
-                <label for="sub-tutor-email">Correo Electrónico</label>
-                <input type="email" id="sub-tutor-email" class="clinical-input" placeholder="tu@correo.cl">
+                <label for="sub-tutor-email">Correo Electrónico *</label>
+                <input type="email" id="sub-tutor-email" class="clinical-input" placeholder="tu@correo.cl" required>
               </div>
               <div class="clinical-field">
                 <label for="sub-tutor-direccion">Dirección para Visita a Domicilio *</label>
@@ -2163,8 +2494,8 @@
             </div>
 
             <div class="daniela-subscribe-summary-box">
-              <div><strong>Plan seleccionado:</strong> Membresía Cuidado Continuo — Dra. Daniela Alcázar</div>
-              <div><strong>Valor mensual:</strong> <span style="color: #e91e63; font-weight: 800;">$8.990 CLP /
+              <div><strong>Plan seleccionado:</strong> Membresía Cuidado Continuo — <span class="js-brand-doctor-name">Tu Clínica</span></div>
+              <div><strong>Valor mensual:</strong> <span style="color: var(--teal-primary, #0D9488); font-weight: 800;">$8.990 CLP /
                   mes</span></div>
               <small>✓ Incluye Vacuna Óctuple/Triple + Antirrábica anual, 1 Consulta a Domicilio Gratis/año, 20% dcto.
                 en consultas extra, Historial 24/7 y Recordatorios Automáticos.</small>
@@ -2289,7 +2620,7 @@
         <div class="modal-success-header">
           <div class="success-icon-badge">✅</div>
           <h3>¡Ficha Clínica y Receta Confirmada!</h3>
-          <p id="modal-success-subtitle">La atención fue guardada en PostgreSQL y despachada al flujo n8n.</p>
+          <p id="modal-success-subtitle">La atención fue guardada en la ficha clínica y quedó lista para su envío.</p>
         </div>
 
         <div class="modal-success-body">
@@ -2454,7 +2785,97 @@
     }
   </script>
 
+  <div id="covet-landing-root" class="covet-landing-root hidden" aria-label="CoVet Inicio"></div>
   <script type="module" src="/main.js"></script>
+
+  <!-- MODAL PRIVADO: MI CARNÉ E HISTORIAL CLÍNICO (OTP WHATSAPP 6 DÍGITOS) -->
+  <div class="modal-backdrop hidden" id="modal-tutor-carnet-otp" role="dialog" aria-modal="true" aria-labelledby="tutor-otp-modal-title" data-lenis-prevent>
+    <div class="modal-privacy-card tutor-otp-modal-card">
+      <div class="modal-privacy-header">
+        <div>
+          <span class="badge-tag">🔐 Privacidad Ley N° 21.719</span>
+          <h3 id="tutor-otp-modal-title" style="margin: 0.35rem 0 0 0;">Mi Carné e Historial Clínico 24/7</h3>
+        </div>
+        <button type="button" class="modal-close-btn" id="btn-close-tutor-carnet-modal" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div class="modal-privacy-body">
+        <!-- Paso 1: Ingresar número de WhatsApp -->
+        <div id="tutor-otp-step-phone" class="tutor-otp-step">
+          <p class="tutor-otp-desc">
+            <strong>Beneficio exclusivo para suscriptores de Membresía Cuidado Continuo.</strong> Ingresa el WhatsApp con el que te suscribiste en <span class="js-brand-doctor-name">esta clínica</span> y te enviaremos un código de 6 dígitos para abrir tu Carné e Historial 24/7.
+          </p>
+          <form id="form-tutor-otp-request" class="tutor-otp-form">
+            <label for="input-tutor-otp-phone">WhatsApp registrado en tu suscripción *</label>
+            <input type="tel" id="input-tutor-otp-phone" class="clinical-input font-mono" placeholder="+569 1234 5678" autocomplete="tel" required />
+            <div class="tutor-otp-error hidden" id="tutor-otp-phone-error"></div>
+                        <div class="tutor-otp-upsell hidden" id="tutor-otp-not-subscribed">
+              <strong>Aún no te encuentras suscrito a la membresía anual.</strong>
+              <p id="tutor-otp-not-subscribed-text">Puedes suscribirte haciendo clic aquí:</p>
+              <button type="button" class="btn-sub-primary-web" id="btn-tutor-otp-go-subscribe">
+                🛡️ Membresía anual
+              </button>
+            </div>
+            <button type="submit" class="btn-sub-primary-web" id="btn-tutor-otp-send">
+              📲 Enviar código por WhatsApp
+            </button>
+          </form>
+        </div>
+
+        <!-- Paso 2: Ingresar código de 6 dígitos -->
+                <div id="tutor-otp-step-code" class="tutor-otp-step hidden">
+          <p class="tutor-otp-desc" id="tutor-otp-code-hint">
+            Ingresa el código de 6 dígitos que enviamos a tu WhatsApp.
+          </p>
+          <form id="form-tutor-otp-verify" class="tutor-otp-form">
+            <label for="input-tutor-otp-code">Pega aquí el código de verificación (6 dígitos) *</label>
+            <input type="text" id="input-tutor-otp-code" class="clinical-input font-mono tutor-otp-code-input" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" required />
+            <div class="tutor-otp-error hidden" id="tutor-otp-code-error"></div>
+            <button type="submit" class="btn-sub-primary-web" id="btn-tutor-otp-verify">
+              ✓ Verificar y abrir mi Historial
+            </button>
+          </form>
+
+          <!-- Botón para cuando llegó por correo pero no puede abrirlo ahora -->
+          <div class="tutor-otp-no-email-wrap hidden" id="tutor-otp-no-email-wrap">
+            <button type="button" class="btn-otp-no-email-link" id="btn-tutor-otp-no-email">
+              📧 No puedo entrar a mi correo en este momento
+            </button>
+          </div>
+
+          <!-- Instrucciones para reabrir ventana 24h de WhatsApp con un "Hola" -->
+          <div class="tutor-otp-reengage-box hidden" id="tutor-otp-wa-reengage-box">
+            <strong>📲 Recibe el código directo en tu WhatsApp</strong>
+            <ol class="tutor-otp-reengage-steps">
+              <li>Toca el botón de abajo para enviarnos un <strong>«Hola»</strong> desde tu WhatsApp registrado.</li>
+              <li>Luego vuelve aquí y presiona <strong>«Ya envié Hola, enviar a mi WhatsApp»</strong>.</li>
+            </ol>
+            <a href="#" target="_blank" rel="noopener" class="btn-wa-reengage-link" id="link-tutor-otp-wa-hola">
+              💬 Enviar «Hola» por WhatsApp
+            </a>
+            <button type="button" class="btn-sub-primary-web" id="btn-tutor-otp-resend-wa">
+              🔄 Ya envié «Hola», enviar a mi WhatsApp
+            </button>
+            <div class="tutor-otp-error hidden" id="tutor-otp-wa-retry-status"></div>
+          </div>
+
+          <button type="button" class="btn-sub-secondary-web" id="btn-tutor-otp-change-phone" style="margin-top: 0.65rem; width: 100%;">
+            ← Cambiar número de teléfono
+          </button>
+        </div>
+
+        <!-- Paso 3: Resultados privados (Carné + Recetas PDF) -->
+        <div id="tutor-otp-step-history" class="tutor-otp-step hidden">
+          <div class="tutor-otp-verified-bar">
+            <span id="tutor-otp-verified-label">✓ Identidad verificada</span>
+            <button type="button" class="tutor-otp-logout-link" id="btn-tutor-otp-logout">Cambiar número</button>
+          </div>
+          <div id="tutor-otp-history-results" class="tutor-otp-results-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </body>
 
 </html>
