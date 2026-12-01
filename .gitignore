@@ -21,3 +21,4 @@ scripts/package*.json
 tmp_demo_video/
 covet_audit_report.txt
 .pytest_cache/
+*:Zone.Identifier
