@@ -862,6 +862,7 @@ class ClinicaMarcaDB(Base):
     mp_public_key = Column(String(140), nullable=True)
     mascota_silueta = Column(String(20), default='gato')
     tema_paleta = Column(String(40), default='bosque-clinico')
+    agenda_config_json = Column(JSONB, nullable=True)
     activo = Column(Boolean, default=True)
     dpa_aceptado = Column(Boolean, default=False)
     fecha_dpa = Column(DateTime, nullable=True)
@@ -1105,6 +1106,7 @@ def run_safe_migrations(engine_instance):
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mp_public_key VARCHAR(140);"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS mascota_silueta VARCHAR(20) DEFAULT 'gato';"))
             conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS tema_paleta VARCHAR(40) DEFAULT 'bosque-clinico';"))
+            conn.execute(text("ALTER TABLE clinicas_marca ADD COLUMN IF NOT EXISTS agenda_config_json JSONB;"))
 
             # Backfill seguro hacia dra-daniela-alcazar para datos existentes sin clinica_slug
             conn.execute(text("UPDATE tutores SET clinica_slug = 'dra-daniela-alcazar' WHERE clinica_slug IS NULL OR clinica_slug = '';"))
@@ -4299,7 +4301,35 @@ FIRST_AID_PROTOCOLS = {
 # -------------------------------------------------------------
 # 8. Motor Híbrido de Cálculo de Cupos de Agenda
 # -------------------------------------------------------------
-def calculate_hybrid_slots(db: Session, urgency_level: str, nombre_doctora: Optional[str] = None) -> dict:
+DEFAULT_VET_AGENDA_CONFIG = {
+    "dias_activos": ["LUN", "MAR", "MIE", "JUE", "VIE", "SAB"],
+    "horas_puntuales": ["09:30", "11:00", "12:30", "15:30", "17:00", "18:30"],
+    "flexible_manana_activo": True,
+    "flexible_manana_inicio": "10:00",
+    "flexible_manana_fin": "13:00",
+    "flexible_tarde_activo": True,
+    "flexible_tarde_inicio": "15:00",
+    "flexible_tarde_fin": "19:00",
+}
+
+
+def get_clinic_agenda_config(db: Session, clinica_slug: Optional[str] = None) -> dict:
+    cfg = dict(DEFAULT_VET_AGENDA_CONFIG)
+    if clinica_slug:
+        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == clinica_slug.strip().lower()).first()
+        if marca and isinstance(marca.agenda_config_json, dict):
+            for k, v in marca.agenda_config_json.items():
+                if k in cfg and v is not None:
+                    cfg[k] = v
+    return cfg
+
+
+def calculate_hybrid_slots(
+    db: Session,
+    urgency_level: str,
+    nombre_doctora: Optional[str] = None,
+    clinica_slug: Optional[str] = None,
+) -> dict:
     """
     Motor Híbrido de Cálculo de Cupos:
     - Respeta la ventana operativa de 08:30 a 20:30 hrs (comm_agent.md).
@@ -4369,37 +4399,46 @@ def calculate_hybrid_slots(db: Session, urgency_level: str, nombre_doctora: Opti
         ).all()
         horas_ocupadas = {c.fecha_hora.strftime("%H:%M") for c in citas_activas if c.fecha_hora}
 
-        # Candidatos dentro de la ventana operativa 08:30 a 20:30 (priorizando primera hora si es de noche/fin de semana)
-        candidatos = (
-            ["09:00", "10:30", "12:00", "15:30", "18:00"]
-            if is_off_hours
-            else ["11:00", "15:30", "18:00", "09:30", "12:30", "16:45", "19:15"]
-        )
+        agenda_cfg = get_clinic_agenda_config(db, clinica_slug)
+        horas_cfg = [str(h).strip() for h in (agenda_cfg.get("horas_puntuales") or []) if ":" in str(h)]
+        if horas_cfg:
+            candidatos = sorted(set(horas_cfg))
+        else:
+            candidatos = (
+                ["09:00", "10:30", "12:00", "15:30", "18:00"]
+                if is_off_hours
+                else ["11:00", "15:30", "18:00", "09:30", "12:30", "16:45", "19:15"]
+            )
         exact_slots = []
         for h in candidatos:
             if h not in horas_ocupadas:
                 exact_slots.append(h)
-            if len(exact_slots) >= 3:
+            if len(exact_slots) >= 6:
                 break
-        if len(exact_slots) < 3:
-            exact_slots = ["09:00", "10:30", "12:00"] if is_off_hours else ["11:00", "15:30", "18:00"]
+        if not exact_slots:
+            exact_slots = candidatos[:3]
 
-        flexible_windows = [
-            {
-                "id": "MANANA_10_13",
-                "nombre": "Mañana (10:00 a 13:00 hrs)",
-                "rango": "10:00 - 13:00",
+        flexible_windows = []
+        if agenda_cfg.get("flexible_manana_activo", True):
+            m_ini = agenda_cfg.get("flexible_manana_inicio", "10:00")
+            m_fin = agenda_cfg.get("flexible_manana_fin", "13:00")
+            flexible_windows.append({
+                "id": f"MANANA_FLEX_{m_ini.replace(':', '')}_{m_fin.replace(':', '')}",
+                "nombre": f"Mañana flexible ({m_ini} a {m_fin} hrs)",
+                "rango": f"{m_ini} - {m_fin}",
                 "monto_clp": 25000,
-                "descripcion": "Ventana flexible para visita veterinaria a domicilio en jornada matutina"
-            },
-            {
-                "id": "TARDE_15_19",
-                "nombre": "Tarde (15:00 a 19:00 hrs)",
-                "rango": "15:00 - 19:00",
+                "descripcion": "Ventana flexible para visita veterinaria en jornada matutina"
+            })
+        if agenda_cfg.get("flexible_tarde_activo", True):
+            t_ini = agenda_cfg.get("flexible_tarde_inicio", "15:00")
+            t_fin = agenda_cfg.get("flexible_tarde_fin", "19:00")
+            flexible_windows.append({
+                "id": f"TARDE_FLEX_{t_ini.replace(':', '')}_{t_fin.replace(':', '')}",
+                "nombre": f"Tarde flexible ({t_ini} a {t_fin} hrs)",
+                "rango": f"{t_ini} - {t_fin}",
                 "monto_clp": 25000,
-                "descripcion": "Ventana flexible para visita veterinaria a domicilio en jornada vespertina"
-            }
-        ]
+                "descripcion": "Ventana flexible para visita veterinaria en jornada vespertina"
+            })
 
         modalidades = [
             {
@@ -4741,7 +4780,12 @@ async def client_intent(
             doc_name = _marca_ci.nombre_fantasia.split("-")[0].strip()
 
     urgency_level = ia_output.get("urgency_level", "LOW")
-    available_schedule = calculate_hybrid_slots(db, urgency_level, nombre_doctora=doc_name)
+    available_schedule = calculate_hybrid_slots(
+        db,
+        urgency_level,
+        nombre_doctora=doc_name,
+        clinica_slug=(_marca_ci.slug if _marca_ci else None),
+    )
 
     return {
         "ui_mode": ia_output.get("ui_mode", "ROUTINE_BOOKING"),
@@ -6465,6 +6509,64 @@ def actualizar_branding_vet(
     }
 
 
+class VetAgendaConfigPayload(BaseModel):
+    dias_activos: List[str] = Field(default_factory=lambda: ["LUN", "MAR", "MIE", "JUE", "VIE", "SAB"])
+    horas_puntuales: List[str] = Field(default_factory=lambda: ["09:30", "11:00", "12:30", "15:30", "17:00", "18:30"])
+    flexible_manana_activo: bool = True
+    flexible_manana_inicio: str = "10:00"
+    flexible_manana_fin: str = "13:00"
+    flexible_tarde_activo: bool = True
+    flexible_tarde_inicio: str = "15:00"
+    flexible_tarde_fin: str = "19:00"
+
+
+@app.get("/api/v1/covet/vet/agenda-config")
+def obtener_agenda_config_vet(
+    slug: Optional[str] = None,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (slug or session["slug"]).strip().lower()
+    return {
+        "clinica_slug": target_slug,
+        **get_clinic_agenda_config(db, target_slug),
+    }
+
+
+@app.put("/api/v1/covet/vet/agenda-config")
+def guardar_agenda_config_vet(
+    req: VetAgendaConfigPayload,
+    slug: Optional[str] = None,
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
+):
+    target_slug = session["slug"] if session.get("role") != "superadmin" else (slug or session["slug"]).strip().lower()
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
+    if not marca:
+        raise HTTPException(status_code=404, detail="Clínica no encontrada.")
+    valid_days = {"LUN", "MAR", "MIE", "JUE", "VIE", "SAB", "DOM"}
+    clean_days = [d.upper() for d in req.dias_activos if d.upper() in valid_days]
+    clean_hours = sorted({h.strip() for h in req.horas_puntuales if isinstance(h, str) and len(h.strip()) == 5 and ":" in h})
+    cfg = {
+        "dias_activos": clean_days,
+        "horas_puntuales": clean_hours,
+        "flexible_manana_activo": bool(req.flexible_manana_activo),
+        "flexible_manana_inicio": req.flexible_manana_inicio.strip()[:5] or "10:00",
+        "flexible_manana_fin": req.flexible_manana_fin.strip()[:5] or "13:00",
+        "flexible_tarde_activo": bool(req.flexible_tarde_activo),
+        "flexible_tarde_inicio": req.flexible_tarde_inicio.strip()[:5] or "15:00",
+        "flexible_tarde_fin": req.flexible_tarde_fin.strip()[:5] or "19:00",
+    }
+    marca.agenda_config_json = cfg
+    marca.updated_at = datetime.datetime.utcnow()
+    db.commit()
+    return {
+        "status": "saved",
+        "clinica_slug": target_slug,
+        **cfg,
+    }
+
+
 # =============================================================
 # 14. CONTRATO DPA LEY 21.719 Y RECETAS MÉDICAS OFICIALES
 # =============================================================
@@ -6475,6 +6577,7 @@ class VetSignDPARequest(BaseModel):
     registro_colmevet_sag: str = Field(..., min_length=3, max_length=60, example="COLMEVET N° 4521 · SAG 8912")
     email_contacto: Optional[str] = Field(None, max_length=120, example="contacto@dracarolina.cl")
     clinica_slug: Optional[str] = Field(None, max_length=60, example="dra-carolina")
+    acepto_terminos: bool = Field(False, description="Aceptación expresa Art. 21 Ley 21.719")
 
 
 @app.post("/api/v1/covet/vet/sign-dpa")
@@ -6490,6 +6593,17 @@ def firmar_dpa_veterinario(
     Sella firma digital HMAC-SHA256, IP y fecha cierta.
     """
     target_slug = session["slug"] if session.get("role") != "superadmin" else (req.clinica_slug or session["slug"]).strip().lower()
+    if not req.acepto_terminos:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes marcar explícitamente la casilla de aceptación del Contrato DPA (Ley 21.719).",
+        )
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
+    if not marca or not marca.firma_base64 or len(marca.firma_base64.strip()) < 20:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes registrar primero tu firma clínica antes de firmar y sellar el Contrato DPA (Ley 21.719).",
+        )
     ahora = datetime.datetime.utcnow()
     folio = f"DPA-2026-{uuid.uuid4().hex[:8].upper()}"
     pepper = get_privacy_pepper()
@@ -6511,7 +6625,6 @@ def firmar_dpa_veterinario(
     )
     db.add(contrato)
 
-    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
     if marca:
         marca.dpa_aceptado = True
         marca.fecha_dpa = ahora
@@ -6557,12 +6670,19 @@ def obtener_estado_dpa_veterinario(
     if rut:
         query = query.filter(VetDPAContratoDB.rut_profesional == rut.strip())
 
+    marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
+    has_firma = bool(marca and marca.firma_base64 and len(marca.firma_base64.strip()) >= 20)
+    firma_b64 = marca.firma_base64 if has_firma else None
+    reg_prof = marca.registro_profesional if marca else None
+
     contrato = query.order_by(VetDPAContratoDB.fecha_firma.desc()).first()
     if not contrato:
-        marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == target_slug).first()
         if marca and marca.dpa_aceptado:
             return {
                 "firmado": True,
+                "has_firma": has_firma,
+                "firma_base64": firma_b64,
+                "registro_profesional": reg_prof,
                 "folio_dpa": f"DPA-MARCA-{marca.slug.upper()}",
                 "nombre_profesional": marca.nombre_fantasia,
                 "fecha_firma": marca.fecha_dpa.isoformat() if marca.fecha_dpa else None,
@@ -6570,10 +6690,18 @@ def obtener_estado_dpa_veterinario(
                 "rut_responsable": marca.rut_responsable,
                 "certificate_url": f"/api/v1/covet/vet/dpa-certificate?slug={target_slug}"
             }
-        return {"firmado": False}
+        return {
+            "firmado": False,
+            "has_firma": has_firma,
+            "firma_base64": firma_b64,
+            "registro_profesional": reg_prof,
+        }
 
     return {
         "firmado": True,
+        "has_firma": has_firma,
+        "firma_base64": firma_b64,
+        "registro_profesional": reg_prof or contrato.registro_colmevet_sag,
         "folio_dpa": contrato.folio_dpa,
         "nombre_profesional": contrato.nombre_profesional,
         "rut_profesional": contrato.rut_profesional,

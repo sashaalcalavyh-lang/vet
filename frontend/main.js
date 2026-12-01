@@ -192,6 +192,8 @@ function recolorClientMascots(species, primaryHex) {
   const targets = [
     document.getElementById('client-mascot-stage'),
     document.getElementById('client-companion-mascot'),
+    document.getElementById('vet-home-mascot-stage'),
+    document.getElementById('vet-dictate-mascot-stage'),
   ].filter(Boolean);
 
   targets.forEach((box) => {
@@ -200,7 +202,14 @@ function recolorClientMascots(species, primaryHex) {
     getRecolored3DMascotUrl(sp, hex).then((coloredUrl) => {
       if (!coloredUrl || box.dataset.recolorSeq !== String(seq)) return;
       const applyToImg = () => {
-        const imgEl = box.querySelector('img');
+        let imgEl = box.querySelector('img');
+        if (!imgEl && (box.id === 'vet-home-mascot-stage' || box.id === 'vet-dictate-mascot-stage')) {
+          imgEl = document.createElement('img');
+          imgEl.alt = 'Asistente clínico CoVet';
+          imgEl.className = 'vet-mascot-3d-img';
+          box.innerHTML = '';
+          box.appendChild(imgEl);
+        }
         if (imgEl) {
           imgEl.src = coloredUrl;
           return true;
@@ -1229,6 +1238,15 @@ function activateVetView() {
 
     // Panel de configuración de marca para el médico autenticado
     initVetBrandingConfig();
+    if (typeof checkVetDPAStatus === 'function') {
+      checkVetDPAStatus();
+    }
+    if (typeof refreshVetHomeMascots === 'function') {
+      refreshVetHomeMascots();
+    }
+    if (typeof loadVetAgendaConfig === 'function') {
+      loadVetAgendaConfig();
+    }
   }
 
 if (btnModeClient) btnModeClient.addEventListener('click', () => switchMainMode('client'));
@@ -2351,6 +2369,11 @@ const toastContainer = document.getElementById('toast-container');
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     const targetTab = btn.getAttribute('data-tab');
+    if (window.vetComplianceState && window.vetComplianceState.checked && !window.vetComplianceState.ready && targetTab !== 'tab-educacion') {
+      showToast('Completa primero Paso 1 (Firma) y Paso 2 (Contrato DPA Ley 21.719) para usar esta sección.', 'error');
+      document.getElementById('vet-compliance-gate-banner')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     tabBtns.forEach(b => {
       b.classList.remove('active');
       b.setAttribute('aria-selected', 'false');
@@ -2359,6 +2382,7 @@ tabBtns.forEach(btn => {
 
     btn.classList.add('active');
     btn.setAttribute('aria-selected', 'true');
+    try { btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (_) {}
     const activePane = document.getElementById(targetTab);
     if (activePane) activePane.classList.remove('hidden');
 
@@ -3377,6 +3401,9 @@ async function loadAppointmentsData(autoSelectCitaId = null) {
 
     renderAppointmentsList(cachedAgendaCitas, cachedAgendaPacientes);
     populateAppointmentContextSelector(citas, pacientes, autoSelectCitaId);
+    if (typeof renderVetHomeAgenda === 'function') {
+      renderVetHomeAgenda(citas, pacientes);
+    }
   } catch (err) {
     console.error('Error cargando citas en agenda:', err);
   }
@@ -3660,7 +3687,7 @@ if (appointmentForm) {
           fecha_hora: new Date(document.getElementById('cita-fecha').value).toISOString(),
           motivo: document.getElementById('cita-motivo').value.trim(),
           tipo_atencion: document.getElementById('cita-tipo-atencion').value,
-          ventana_horaria: 'HORA_EXACTA'
+          ventana_horaria: (document.getElementById('cita-tipo-horario')?.value || 'HORA_EXACTA')
         })
       });
       if (!citaRes.ok) throw new Error('Error al agendar cita');
@@ -5736,34 +5763,187 @@ const inputDpaNombre = document.getElementById('dpa-vet-nombre');
 const inputDpaRut = document.getElementById('dpa-vet-rut');
 const inputDpaReg = document.getElementById('dpa-vet-reg');
 const inputDpaEmail = document.getElementById('dpa-vet-email');
+const inputDpaCheckTerms = document.getElementById('dpa-check-terms');
+const dpaSigGateBox = document.getElementById('dpa-sig-gate-box');
+const vetComplianceGateBanner = document.getElementById('vet-compliance-gate-banner');
+
+window.vetComplianceState = {
+  checked: false,
+  hasFirma: false,
+  dpaFirmado: false,
+  ready: false,
+  firmaBase64: null,
+};
+
+function goToVetSignatureStep() {
+  if (modalVetDpa) modalVetDpa.classList.add('hidden');
+  document.getElementById('tab-btn-educacion')?.click();
+  setTimeout(() => {
+    const canvasWrap = document.getElementById('vet-signature-canvas')?.closest('.panel-card') || document.getElementById('vet-signature-canvas');
+    canvasWrap?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 120);
+}
+
+function goToVetBrandStudio() {
+  if (modalVetDpa) modalVetDpa.classList.add('hidden');
+  document.getElementById('tab-btn-educacion')?.click();
+  if (typeof initVetBrandingConfig === 'function') initVetBrandingConfig();
+  setTimeout(() => {
+    const studio = document.getElementById('vet-branding-config-panel');
+    if (studio) {
+      studio.style.display = 'block';
+      studio.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, 150);
+}
+
+function renderDpaModalSignatureGate() {
+  if (!dpaSigGateBox) return;
+  const st = window.vetComplianceState;
+  dpaSigGateBox.classList.remove('hidden');
+  if (!st.hasFirma) {
+    dpaSigGateBox.className = 'dpa-sig-gate-box is-missing';
+    dpaSigGateBox.innerHTML = `
+      <div>
+        <strong>⚠️ Paso 1 pendiente: Firma clínica no registrada</strong>
+        <p>Para firmar y sellar este contrato Ley 21.719 primero debes dibujar y guardar tu firma clínica.</p>
+      </div>
+      <button type="button" class="btn-action-primary" id="btn-dpa-go-register-sig">✍️ Registrar mi Firma ahora</button>
+    `;
+    document.getElementById('btn-dpa-go-register-sig')?.addEventListener('click', goToVetSignatureStep);
+    if (btnSubmitDpa) {
+      btnSubmitDpa.disabled = true;
+      btnSubmitDpa.textContent = '🔒 Registra tu firma primero';
+    }
+  } else {
+    dpaSigGateBox.className = 'dpa-sig-gate-box is-ready';
+    dpaSigGateBox.innerHTML = `
+      <div>
+        <strong>✅ Firma clínica registrada</strong>
+        <p>Este contrato se sellará utilizando tu firma guardada + HMAC-SHA256.</p>
+      </div>
+      ${st.firmaBase64 ? `<img src="data:image/png;base64,${st.firmaBase64}" alt="Firma registrada" class="dpa-sig-thumb">` : ''}
+    `;
+    if (btnSubmitDpa) {
+      btnSubmitDpa.disabled = false;
+      btnSubmitDpa.textContent = '🛡️ Firmar y Sellar Contrato DPA';
+    }
+  }
+}
+
+function applyVetComplianceGate(wasReadyBefore = false) {
+  const st = window.vetComplianceState;
+  const viewVetEl = document.getElementById('view-vet');
+  const step1El = document.getElementById('vet-gate-step-1');
+  const step2El = document.getElementById('vet-gate-step-2');
+  const badge1 = document.getElementById('vet-gate-step-1-badge');
+  const badge2 = document.getElementById('vet-gate-step-2-badge');
+  const btnStep1 = document.getElementById('btn-gate-go-signature');
+  const btnStep2 = document.getElementById('btn-gate-open-dpa');
+
+  if (step1El) step1El.classList.toggle('is-done', st.hasFirma);
+  if (step2El) step2El.classList.toggle('is-done', st.dpaFirmado);
+
+  if (badge1) badge1.textContent = st.hasFirma ? 'Paso 1 · Listo ✓' : 'Paso 1 · Pendiente';
+  if (btnStep1) btnStep1.textContent = st.hasFirma ? '✓ Ver / Actualizar Firma' : '✍️ Ir a Registrar Firma';
+
+  if (badge2) {
+    badge2.textContent = st.dpaFirmado
+      ? 'Paso 2 · Firmado ✓'
+      : (st.hasFirma ? 'Paso 2 · Listo para firmar' : 'Paso 2 · Requiere Paso 1');
+  }
+  if (btnStep2) {
+    btnStep2.disabled = !st.hasFirma;
+    btnStep2.textContent = st.dpaFirmado ? '✓ Ver Contrato DPA' : '🛡️ Firmar Contrato DPA';
+  }
+
+  if (!st.ready) {
+    if (viewVetEl) viewVetEl.classList.add('vet-compliance-locked');
+    if (vetComplianceGateBanner) vetComplianceGateBanner.classList.remove('hidden');
+    // Llevar automáticamente a tab-educacion donde viven la firma y el Estudio de Marca
+    const eduBtn = document.getElementById('tab-btn-educacion');
+    if (eduBtn && !eduBtn.classList.contains('active')) {
+      eduBtn.click();
+    }
+    if (typeof loadEducacionTabData === 'function') loadEducacionTabData();
+    if (typeof initVetBrandingConfig === 'function') initVetBrandingConfig();
+  } else {
+    if (viewVetEl) viewVetEl.classList.remove('vet-compliance-locked');
+    if (vetComplianceGateBanner) vetComplianceGateBanner.classList.add('hidden');
+    if (!wasReadyBefore && document.getElementById('tab-btn-educacion')?.classList.contains('active')) {
+      document.getElementById('tab-btn-soap')?.click();
+    }
+  }
+  renderDpaModalSignatureGate();
+}
+
+document.getElementById('btn-gate-go-signature')?.addEventListener('click', goToVetSignatureStep);
+document.getElementById('btn-gate-open-dpa')?.addEventListener('click', () => {
+  if (!window.vetComplianceState.hasFirma) {
+    showToast('Primero completa el Paso 1: registra tu firma clínica.', 'error');
+    goToVetSignatureStep();
+    return;
+  }
+  if (inputDpaCheckTerms) inputDpaCheckTerms.checked = false;
+  renderDpaModalSignatureGate();
+  modalVetDpa?.classList.remove('hidden');
+});
+document.getElementById('btn-gate-open-studio')?.addEventListener('click', goToVetBrandStudio);
 
 async function checkVetDPAStatus() {
   if (!vetDpaLabel || !isVetUnlocked()) return;
+  const wasReadyBefore = Boolean(window.vetComplianceState && window.vetComplianceState.ready);
   try {
     const slugParam = activeVetSlug ? `?slug=${encodeURIComponent(activeVetSlug)}` : '';
     const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/dpa-status${slugParam}`);
     if (!res.ok) return;
     const data = await res.json();
+
+    window.vetComplianceState = {
+      checked: true,
+      hasFirma: Boolean(data.has_firma),
+      dpaFirmado: Boolean(data.firmado),
+      ready: Boolean(data.has_firma && data.firmado),
+      firmaBase64: data.firma_base64 || null,
+    };
+
+    if (inputDpaCheckTerms) inputDpaCheckTerms.checked = false;
+
     if (data.firmado) {
-      vetDpaLabel.textContent = 'Escudo DPA Activo';
-      if (btnVetDpaStatus) btnVetDpaStatus.style.borderColor = 'var(--emerald-500, #10B981)';
+      vetDpaLabel.textContent = data.has_firma ? 'Escudo DPA Activo' : 'Falta tu Firma';
+      if (btnVetDpaStatus) btnVetDpaStatus.style.borderColor = data.has_firma ? 'var(--emerald-500, #10B981)' : '#F59E0B';
       if (btnDownloadDpaCert) {
         btnDownloadDpaCert.classList.remove('hidden');
         btnDownloadDpaCert.href = `${API_BASE}/api/v1/covet/vet/dpa-certificate${data.folio_dpa ? `?folio=${data.folio_dpa}` : ''}`;
       }
-      if (inputDpaNombre && data.nombre_profesional) inputDpaNombre.value = data.nombre_profesional;
-      if (inputDpaRut && data.rut_profesional) inputDpaRut.value = data.rut_profesional;
-      if (inputDpaReg && data.registro_colmevet_sag) inputDpaReg.value = data.registro_colmevet_sag;
+      if (inputDpaNombre) inputDpaNombre.value = data.nombre_profesional || '';
+      if (inputDpaRut) inputDpaRut.value = data.rut_profesional || '';
+      if (inputDpaReg) inputDpaReg.value = data.registro_colmevet_sag || '';
+      if (inputDpaEmail) inputDpaEmail.value = data.email_contacto || '';
     } else {
-      vetDpaLabel.textContent = '🛡️ Firmar Escudo DPA';
+      vetDpaLabel.textContent = 'Firmar Escudo DPA';
+      if (btnVetDpaStatus) btnVetDpaStatus.style.borderColor = '#F59E0B';
+      if (btnDownloadDpaCert) {
+        btnDownloadDpaCert.classList.add('hidden');
+        btnDownloadDpaCert.href = '#';
+      }
+      if (inputDpaNombre) inputDpaNombre.value = '';
+      if (inputDpaRut) inputDpaRut.value = '';
+      if (inputDpaReg) inputDpaReg.value = '';
+      if (inputDpaEmail) inputDpaEmail.value = '';
     }
+
+    applyVetComplianceGate(wasReadyBefore);
   } catch (err) {
     console.warn('[DPA] Error verificando estado DPA:', err);
   }
 }
 
 if (btnVetDpaStatus && modalVetDpa) {
-  btnVetDpaStatus.addEventListener('click', () => {
+  btnVetDpaStatus.addEventListener('click', async () => {
+    await checkVetDPAStatus();
+    if (inputDpaCheckTerms) inputDpaCheckTerms.checked = false;
+    renderDpaModalSignatureGate();
     modalVetDpa.classList.remove('hidden');
   });
 }
@@ -5777,9 +5957,18 @@ if (btnCloseDpaModal && modalVetDpa) {
 if (formSignDpa) {
   formSignDpa.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!window.vetComplianceState.hasFirma) {
+      showToast('Debes registrar primero tu firma clínica antes de sellar el Contrato DPA.', 'error');
+      goToVetSignatureStep();
+      return;
+    }
+    if (!inputDpaCheckTerms || !inputDpaCheckTerms.checked) {
+      showToast('Debes marcar la casilla de aceptación del Contrato DPA para continuar.', 'error');
+      return;
+    }
     if (btnSubmitDpa) {
       btnSubmitDpa.disabled = true;
-      btnSubmitDpa.textContent = 'Sellando con HMAC...';
+      btnSubmitDpa.textContent = 'Sellando con tu firma + HMAC...';
     }
 
     try {
@@ -5788,7 +5977,8 @@ if (formSignDpa) {
         rut_profesional: inputDpaRut.value.trim(),
         registro_colmevet_sag: inputDpaReg.value.trim(),
         email_contacto: inputDpaEmail ? inputDpaEmail.value.trim() : null,
-        clinica_slug: activeVetSlug || null
+        clinica_slug: activeVetSlug || null,
+        acepto_terminos: true
       };
 
       const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/sign-dpa`, {
@@ -5797,25 +5987,26 @@ if (formSignDpa) {
         body: JSON.stringify(payload)
       });
 
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
 
-      showToast(`¡Escudo DPA suscrito con éxito! Folio: ${data.folio_dpa}`, 'success');
-      vetDpaLabel.textContent = 'Escudo DPA Activo';
-
+      showToast(`¡Portal activado! Escudo DPA suscrito · Folio: ${data.folio_dpa}`, 'success');
       if (btnDownloadDpaCert) {
         btnDownloadDpaCert.classList.remove('hidden');
         btnDownloadDpaCert.href = `${API_BASE}${data.certificate_url}`;
       }
 
-      window.open(`${API_BASE}${data.certificate_url}`, '_blank');
       modalVetDpa.classList.add('hidden');
+      await checkVetDPAStatus();
+      window.open(`${API_BASE}${data.certificate_url}`, '_blank');
     } catch (err) {
       showToast(`Error al suscribir DPA: ${err.message}`, 'error');
     } finally {
       if (btnSubmitDpa) {
-        btnSubmitDpa.disabled = false;
-        btnSubmitDpa.textContent = '🛡️ Firmar y Sellar Contrato DPA';
+        btnSubmitDpa.disabled = !window.vetComplianceState.hasFirma;
+        btnSubmitDpa.textContent = window.vetComplianceState.hasFirma
+          ? '🛡️ Firmar y Sellar Contrato DPA'
+          : '🔒 Registra tu firma primero';
       }
     }
   });
@@ -6439,6 +6630,10 @@ if (btnSaveSignature) {
     const slug = activeVetSlug || 'dra-daniela-alcazar';
     const firmaDataUrl = sigHasStrokes && sigCanvas ? sigCanvas.toDataURL('image/png') : null;
     const regVal = inputSigRegistro ? inputSigRegistro.value.trim() : '';
+    if (!firmaDataUrl && !(window.vetComplianceState && window.vetComplianceState.hasFirma)) {
+      showToast('Dibuja tu firma en el recuadro blanco antes de guardar.', 'error');
+      return;
+    }
     btnSaveSignature.disabled = true;
     try {
       const res = await vetFetch(`${API_BASE}/api/v1/covet/clinicas/${encodeURIComponent(slug)}/firma`, {
@@ -6447,8 +6642,11 @@ if (btnSaveSignature) {
         body: JSON.stringify({ firma_base64: firmaDataUrl, registro_profesional: regVal || null })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      showToast('✍️ Firma manuscrita guardada en CoVet para tus recetas y láminas.', 'success');
-      loadEducacionTabData();
+      showToast('✍️ Firma guardada. Ahora puedes completar el Paso 2 (Contrato DPA).', 'success');
+      await loadEducacionTabData();
+      if (typeof checkVetDPAStatus === 'function') {
+        await checkVetDPAStatus();
+      }
     } catch (err) {
       showToast(`Error guardando firma: ${err.message}`, 'error');
     } finally {
@@ -7213,5 +7411,341 @@ document.addEventListener('change', (ev) => {
   } else if (t.id === 'client-consent-ia') {
     const other = document.getElementById('client-hero-consent-ia');
     if (other) other.checked = t.checked;
+  }
+});
+
+
+// === COVET BLOQUE 2: INICIO MASCOTA 3D + CITAS ORDENADAS + AGENDA FLEXIBLE ===
+let cachedVetAgendaConfig = {
+  dias_activos: ['LUN', 'MAR', 'MIE', 'JUE', 'VIE', 'SAB'],
+  horas_puntuales: ['09:30', '11:00', '12:30', '15:30', '17:00', '18:30'],
+  flexible_manana_activo: true,
+  flexible_manana_inicio: '10:00',
+  flexible_manana_fin: '13:00',
+  flexible_tarde_activo: true,
+  flexible_tarde_inicio: '15:00',
+  flexible_tarde_fin: '19:00',
+};
+
+function refreshVetHomeMascots() {
+  const sp = (typeof activeBranding !== 'undefined' && activeBranding && activeBranding.mascota_silueta)
+    || (typeof selectedSilhouette !== 'undefined' && selectedSilhouette)
+    || 'gato';
+  const hex = (typeof activeBranding !== 'undefined' && activeBranding && activeBranding.color_primario)
+    || getComputedStyle(document.documentElement).getPropertyValue('--teal-primary').trim()
+    || '#0D9488';
+
+  ['vet-home-mascot-stage', 'vet-dictate-mascot-stage'].forEach((id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    if (!box.querySelector('img')) {
+      const img = document.createElement('img');
+      img.alt = 'Asistente clínico CoVet';
+      img.className = 'vet-mascot-3d-img';
+      if (typeof get3DMascotUrl === 'function') {
+        img.src = get3DMascotUrl(sp);
+      }
+      box.innerHTML = '';
+      box.appendChild(img);
+    }
+  });
+  if (typeof recolorClientMascots === 'function') {
+    recolorClientMascots(sp, hex);
+  }
+}
+
+function isCitaFlexible(cita) {
+  const vh = String(cita?.ventana_horaria || '').toUpperCase();
+  if (!vh || vh === 'HORA_EXACTA' || vh === 'EN_SALA_LISTO_PARA_VET' || vh.includes('INMEDIATA')) return false;
+  return vh.includes('FLEX') || vh.includes('MANANA') || vh.includes('MAÑANA') || vh.includes('TARDE') || vh.includes('BLOQUE');
+}
+
+function getCitaPeriod(cita) {
+  const vh = String(cita?.ventana_horaria || '').toUpperCase();
+  if (vh.includes('MANANA') || vh.includes('MAÑANA')) return 0; // Mañana
+  if (vh.includes('TARDE')) return 1; // Tarde
+  const d = cita?.fecha_hora ? new Date(cita.fecha_hora) : null;
+  if (d && !isNaN(d.getTime())) {
+    return d.getHours() < 14 ? 0 : 1;
+  }
+  return 0;
+}
+
+function sortCitasClinicas(list) {
+  return [...(list || [])].sort((a, b) => {
+    const da = a.fecha_hora ? new Date(a.fecha_hora) : new Date(0);
+    const db = b.fecha_hora ? new Date(b.fecha_hora) : new Date(0);
+    // 1. Mismo día por fecha calendario
+    const dayA = new Date(da.getFullYear(), da.getMonth(), da.getDate()).getTime();
+    const dayB = new Date(db.getFullYear(), db.getMonth(), db.getDate()).getTime();
+    if (dayA !== dayB) return dayA - dayB;
+
+    // 2. Jornada: Mañana (0) antes que Tarde (1)
+    const pA = getCitaPeriod(a);
+    const pB = getCitaPeriod(b);
+    if (pA !== pB) return pA - pB;
+
+    // 3. Dentro de cada jornada: Hora puntual (0) primero, Flexible (1) al final del bloque
+    const fA = isCitaFlexible(a) ? 1 : 0;
+    const fB = isCitaFlexible(b) ? 1 : 0;
+    if (fA !== fB) return fA - fB;
+
+    // 4. Desempate cronológico
+    return da.getTime() - db.getTime();
+  });
+}
+
+function formatCitaScheduleBadge(cita) {
+  const d = cita?.fecha_hora ? new Date(cita.fecha_hora) : null;
+  const timeStr = (d && !isNaN(d.getTime()))
+    ? d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
+    : '--:--';
+  if (!isCitaFlexible(cita)) {
+    return { label: `🕒 ${timeStr} · Puntual`, isFlex: false };
+  }
+  const period = getCitaPeriod(cita);
+  if (period === 0) {
+    const ini = cachedVetAgendaConfig.flexible_manana_inicio || '10:00';
+    const fin = cachedVetAgendaConfig.flexible_manana_fin || '13:00';
+    return { label: `🌤️ Mañana flexible (${ini}–${fin})`, isFlex: true };
+  }
+  const ini = cachedVetAgendaConfig.flexible_tarde_inicio || '15:00';
+  const fin = cachedVetAgendaConfig.flexible_tarde_fin || '19:00';
+  return { label: `🌇 Tarde flexible (${ini}–${fin})`, isFlex: true };
+}
+
+function openVetDictationStep({ cita = null, petName = '', badgeLabel = '' } = {}) {
+  const stepAgenda = document.getElementById('vet-home-step-agenda');
+  const stepDictate = document.getElementById('vet-home-step-dictate');
+  const pill = document.getElementById('vet-active-cita-pill');
+  const bubble = document.getElementById('vet-dictate-mascot-bubble-text');
+
+  if (selectCitaContexto) {
+    selectCitaContexto.value = cita ? String(cita.id) : '';
+    if (typeof updateSelectedCitaContextPreview === 'function') {
+      updateSelectedCitaContextPreview();
+    }
+  }
+
+  if (pill) {
+    pill.textContent = cita
+      ? `${petName || 'Paciente'} · ${badgeLabel || ('Cita #' + cita.id)}`
+      : 'Consulta espontánea · Sin cita previa';
+  }
+
+  if (bubble) {
+    bubble.textContent = cita
+      ? `Listo para atender a ${petName || 'tu paciente'}. Habla con naturalidad y estructuraré su ficha clínica SOAP.`
+      : 'Habla con naturalidad durante la consulta. Transcribiré tu voz y estructuraré automáticamente la ficha clínica.';
+  }
+
+  if (stepAgenda) stepAgenda.classList.add('hidden');
+  if (stepDictate) stepDictate.classList.remove('hidden');
+  refreshVetHomeMascots();
+  stepDictate?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function backToVetAgendaHome() {
+  const stepAgenda = document.getElementById('vet-home-step-agenda');
+  const stepDictate = document.getElementById('vet-home-step-dictate');
+  if (stepDictate) stepDictate.classList.add('hidden');
+  if (stepAgenda) stepAgenda.classList.remove('hidden');
+  refreshVetHomeMascots();
+}
+
+function buildVetHomeCitaCard(cita, paciente, showDate = false) {
+  const petName = paciente?.nombre || `Paciente #${cita.paciente_id}`;
+  const especie = paciente?.especie || 'Mascota';
+  const tutorNombre = (cita.sintomas_triaje && cita.sintomas_triaje.tutor_nombre) || '';
+  const badge = formatCitaScheduleBadge(cita);
+  const d = cita.fecha_hora ? new Date(cita.fecha_hora) : null;
+  const dayTag = (showDate && d && !isNaN(d.getTime()))
+    ? d.toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short' })
+    : '';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `vet-today-card${badge.isFlex ? ' is-flexible' : ' is-exact'}`;
+  btn.innerHTML = `
+    <div class="vet-today-card-top">
+      <span class="vet-time-pill${badge.isFlex ? ' is-flex' : ''}">${dayTag ? `${dayTag} · ` : ''}${badge.label}</span>
+      <span class="vet-mod-pill">${cita.modalidad || cita.tipo_atencion || 'DOMICILIO'}</span>
+    </div>
+    <div class="vet-today-card-main">
+      <strong>${escapeHtml(petName)} <span class="vet-pet-species">(${escapeHtml(especie)})</span></strong>
+      <p>${escapeHtml(cita.motivo || 'Consulta veterinaria')}${tutorNombre ? ` · Tutor: ${escapeHtml(tutorNombre)}` : ''}</p>
+    </div>
+    <span class="vet-today-card-cta">Tocar para dictar ficha →</span>
+  `;
+  btn.addEventListener('click', () => {
+    openVetDictationStep({ cita, petName, badgeLabel: badge.label });
+  });
+  return btn;
+}
+
+function renderVetHomeAgenda(citas, pacientes) {
+  const todayList = document.getElementById('vet-today-appointments-list');
+  const upcomingList = document.getElementById('vet-upcoming-appointments-list');
+  const upcomingCount = document.getElementById('vet-upcoming-count');
+  const bubble = document.getElementById('vet-home-mascot-bubble-text');
+  if (!todayList) return;
+
+  const pacMap = new Map();
+  (pacientes || []).forEach(p => pacMap.set(p.id, p));
+
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const endToday = startToday + 86400000;
+
+  const activas = (citas || []).filter(c => {
+    const st = String(c.estado_cita || c.estado_reserva || '').toUpperCase();
+    return st !== 'CANCELLED' && st !== 'EXPIRED';
+  });
+
+  const todayCitas = sortCitasClinicas(activas.filter(c => {
+    const t = c.fecha_hora ? new Date(c.fecha_hora).getTime() : 0;
+    return t >= startToday && t < endToday;
+  }));
+
+  const upcomingCitas = sortCitasClinicas(activas.filter(c => {
+    const t = c.fecha_hora ? new Date(c.fecha_hora).getTime() : 0;
+    return t >= endToday;
+  }));
+
+  const vetName = (sessionStorage.getItem('covet_vet_prof') || '').trim();
+  const greetingName = vetName ? `, ${vetName}` : '';
+  if (bubble) {
+    if (todayCitas.length === 0) {
+      bubble.textContent = `Hola${greetingName}. Hoy no tienes citas agendadas; puedes atender una consulta sin cita o revisar tus próximos días.`;
+    } else if (todayCitas.length === 1) {
+      bubble.textContent = `Hola${greetingName}. Tienes 1 cita agendada para hoy. Tócala para abrir el micrófono y dictar la ficha.`;
+    } else {
+      bubble.textContent = `Hola${greetingName}. Tienes ${todayCitas.length} citas para hoy (puntuales primero y flexibles al final de su bloque). Selecciona a quién vas a atender.`;
+    }
+  }
+
+  todayList.innerHTML = '';
+  if (todayCitas.length === 0) {
+    todayList.innerHTML = `
+      <div class="vet-today-empty">
+        <strong>Sin citas programadas para hoy</strong>
+        <p>Usa el botón <em>Atender consulta sin cita</em> para iniciar un dictado clínico de inmediato.</p>
+      </div>
+    `;
+  } else {
+    todayCitas.forEach(c => todayList.appendChild(buildVetHomeCitaCard(c, pacMap.get(c.paciente_id), false)));
+  }
+
+  if (upcomingCount) upcomingCount.textContent = String(upcomingCitas.length);
+  if (upcomingList) {
+    upcomingList.innerHTML = '';
+    if (upcomingCitas.length === 0) {
+      upcomingList.innerHTML = `<div class="vet-today-empty">No hay citas agendadas en los próximos días todavía.</div>`;
+    } else {
+      upcomingCitas.slice(0, 12).forEach(c => upcomingList.appendChild(buildVetHomeCitaCard(c, pacMap.get(c.paciente_id), true)));
+    }
+  }
+  refreshVetHomeMascots();
+}
+
+document.getElementById('btn-vet-attend-walkin')?.addEventListener('click', () => {
+  openVetDictationStep({ cita: null });
+});
+document.getElementById('btn-vet-back-to-agenda')?.addEventListener('click', backToVetAgendaHome);
+document.getElementById('btn-vet-toggle-upcoming')?.addEventListener('click', () => {
+  document.getElementById('vet-upcoming-appointments-wrap')?.classList.toggle('hidden');
+});
+document.getElementById('btn-vet-go-full-agenda')?.addEventListener('click', () => {
+  document.getElementById('tab-btn-agenda')?.click();
+});
+
+// --- Configuración de Horarios Disponibles y Bloques Flexibles en Agenda ---
+function applyAgendaConfigToUI(cfg) {
+  if (!cfg) return;
+  cachedVetAgendaConfig = { ...cachedVetAgendaConfig, ...cfg };
+
+  const activeDays = new Set((cfg.dias_activos || []).map(d => String(d).toUpperCase()));
+  document.querySelectorAll('#agenda-days-chips .vet-chip').forEach(btn => {
+    btn.classList.toggle('active', activeDays.has(btn.dataset.day));
+  });
+
+  const activeHours = new Set((cfg.horas_puntuales || []).map(h => String(h).trim()));
+  document.querySelectorAll('#agenda-hours-chips .vet-chip').forEach(btn => {
+    btn.classList.toggle('active', activeHours.has(btn.dataset.hour));
+  });
+
+  const mOn = document.getElementById('cfg-flex-manana-on');
+  const mIni = document.getElementById('cfg-flex-manana-ini');
+  const mFin = document.getElementById('cfg-flex-manana-fin');
+  const tOn = document.getElementById('cfg-flex-tarde-on');
+  const tIni = document.getElementById('cfg-flex-tarde-ini');
+  const tFin = document.getElementById('cfg-flex-tarde-fin');
+
+  if (mOn) mOn.checked = Boolean(cfg.flexible_manana_activo);
+  if (mIni && cfg.flexible_manana_inicio) mIni.value = cfg.flexible_manana_inicio;
+  if (mFin && cfg.flexible_manana_fin) mFin.value = cfg.flexible_manana_fin;
+  if (tOn) tOn.checked = Boolean(cfg.flexible_tarde_activo);
+  if (tIni && cfg.flexible_tarde_inicio) tIni.value = cfg.flexible_tarde_inicio;
+  if (tFin && cfg.flexible_tarde_fin) tFin.value = cfg.flexible_tarde_fin;
+}
+
+async function loadVetAgendaConfig() {
+  if (!isVetUnlocked()) return;
+  try {
+    const slugParam = activeVetSlug ? `?slug=${encodeURIComponent(activeVetSlug)}` : '';
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/agenda-config${slugParam}`);
+    if (!res.ok) return;
+    const cfg = await res.json();
+    applyAgendaConfigToUI(cfg);
+    if (typeof renderVetHomeAgenda === 'function' && Array.isArray(cachedAgendaCitas)) {
+      renderVetHomeAgenda(cachedAgendaCitas, cachedAgendaPacientes || []);
+    }
+  } catch (err) {
+    console.warn('[AgendaConfig] Error cargando configuración:', err);
+  }
+}
+
+document.querySelectorAll('#agenda-days-chips .vet-chip, #agenda-hours-chips .vet-chip').forEach(btn => {
+  btn.addEventListener('click', () => btn.classList.toggle('active'));
+});
+
+document.getElementById('btn-save-agenda-config')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-save-agenda-config');
+  const statusEl = document.getElementById('vet-agenda-config-status');
+  const dias = Array.from(document.querySelectorAll('#agenda-days-chips .vet-chip.active')).map(b => b.dataset.day);
+  const horas = Array.from(document.querySelectorAll('#agenda-hours-chips .vet-chip.active')).map(b => b.dataset.hour);
+  const payload = {
+    dias_activos: dias,
+    horas_puntuales: horas,
+    flexible_manana_activo: Boolean(document.getElementById('cfg-flex-manana-on')?.checked),
+    flexible_manana_inicio: document.getElementById('cfg-flex-manana-ini')?.value || '10:00',
+    flexible_manana_fin: document.getElementById('cfg-flex-manana-fin')?.value || '13:00',
+    flexible_tarde_activo: Boolean(document.getElementById('cfg-flex-tarde-on')?.checked),
+    flexible_tarde_inicio: document.getElementById('cfg-flex-tarde-ini')?.value || '15:00',
+    flexible_tarde_fin: document.getElementById('cfg-flex-tarde-fin')?.value || '19:00',
+  };
+
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = 'Guardando horarios...';
+  try {
+    const slugParam = activeVetSlug ? `?slug=${encodeURIComponent(activeVetSlug)}` : '';
+    const res = await vetFetch(`${API_BASE}/api/v1/covet/vet/agenda-config${slugParam}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    applyAgendaConfigToUI(data);
+    if (statusEl) statusEl.textContent = '✓ Horarios y bloques flexibles guardados.';
+    showToast('⏰ Horarios disponibles y bloques flexibles actualizados.', 'success');
+    if (typeof renderVetHomeAgenda === 'function' && Array.isArray(cachedAgendaCitas)) {
+      renderVetHomeAgenda(cachedAgendaCitas, cachedAgendaPacientes || []);
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+    showToast(`Error guardando horarios: ${err.message}`, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 });

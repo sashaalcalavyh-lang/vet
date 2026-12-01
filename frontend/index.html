@@ -683,138 +683,105 @@
       <main class="app-main">
         <!-- TAB 1: DICTADO SOAP IA -->
         <section class="tab-pane active" id="tab-soap" role="tabpanel">
-          <!-- ESTADO 1: EN ESPERA / TERRENO -->
+          <!-- ESTADO 1: INICIO CLÍNICO (PASO A: CITAS DE HOY -> PASO B: MASCOTA + MICRÓFONO) -->
           <div class="vibe-state-container" id="state-idle">
-            <div class="idle-card glass-panel">
-              <div class="idle-header">
-                <span class="mode-badge">⚡ Asistente Clínico de Voz</span>
-                <h2>Dictado en Terreno</h2>
-                <p>Habla con naturalidad durante la consulta. La IA transcribirá con Groq Whisper y estructurará el
-                  estándar SOAP con Claude.</p>
-              </div>
+            <div class="idle-card glass-panel vet-home-shell">
 
-              <!-- Barra de Sincronización Colaborativa Técnico ➔ Veterinario en Tiempo Real -->
-              <div class="collab-sync-bar" id="collab-sync-bar">
-                <div class="collab-sync-status">
-                  <span class="collab-live-dot" id="collab-live-dot"></span>
-                  <span id="collab-sync-label">Sincronización Colaborativa en Vivo (Técnico ➔ Vet)</span>
+              <!-- PASO A: Mascota 3D + Citas agendadas de hoy ordenadas -->
+              <div id="vet-home-step-agenda" class="vet-home-step">
+                <div class="vet-mascot-hero">
+                  <div class="vet-mascot-bubble" role="status" aria-live="polite">
+                    <span id="vet-home-mascot-bubble-text">Hola, revisando tus citas agendadas para hoy...</span>
+                  </div>
+                  <div class="vet-mascot-stage" id="vet-home-mascot-stage" title="Tu asistente clínico CoVet"></div>
                 </div>
-                <button type="button" class="btn-toggle-tech-intake" id="btn-toggle-tech-intake">
-                  🧑‍🔬 Modo Técnico / Ingreso Inicial
-                </button>
-              </div>
 
-              <!-- Panel Desplegable: Carga Inicial por Técnico / Recepción -->
-              <div class="collab-tech-panel hidden" id="collab-tech-panel">
-                <div class="collab-tech-header">
-                  <strong>🧑‍🔬 Admisión Rápida por Técnico Veterinario</strong>
-                  <p>Carga los datos iniciales y constantes vitales; aparecerán al instante en la pantalla del Médico
-                    Veterinario.</p>
-                </div>
-                <div class="form-grid-2">
-                  <div class="input-group">
-                    <label for="tech-tutor-nombre">Nombre del Tutor *</label>
-                    <input type="text" id="tech-tutor-nombre" placeholder="Ej: Roberto Gómez" class="glass-input">
-                  </div>
-                  <div class="input-group">
-                    <label for="tech-tutor-telefono">WhatsApp Tutor *</label>
-                    <input type="tel" id="tech-tutor-telefono" placeholder="+56991234567" class="glass-input font-mono">
+                <div class="vet-agenda-today-header">
+                  <div>
+                    <span class="mode-badge">📅 Agenda de Hoy</span>
+                    <h2 id="vet-today-heading">Tus consultas del día</h2>
+                    <p id="vet-today-subheading">Primero aparecen tus horas puntuales y al final de cada bloque tus citas con horario flexible. Toca una cita para abrir el micrófono.</p>
                   </div>
                 </div>
-                <div class="form-grid-3" style="margin-top: 0.65rem;">
-                  <div class="input-group">
-                    <label for="tech-paciente-nombre">Mascota *</label>
-                    <input type="text" id="tech-paciente-nombre" placeholder="Ej: Thor" class="glass-input">
-                  </div>
-                  <div class="input-group">
-                    <label for="tech-paciente-especie">Especie</label>
-                    <select id="tech-paciente-especie" class="glass-input">
-                      <option value="Canino">Canino 🐶</option>
-                      <option value="Felino">Felino 🐱</option>
-                      <option value="Conejo">Conejo 🐰</option>
-                      <option value="Cuy">Cuy 🐹</option>
-                      <option value="Erizo">Erizo 🦔</option>
-                      <option value="Exótico">Exótico 🦜</option>
-                    </select>
-                  </div>
-                  <div class="input-group">
-                    <label for="tech-paciente-peso">Peso (kg)</label>
-                    <input type="number" id="tech-paciente-peso" step="0.1" min="0" placeholder="Ej: 18.4"
-                      class="glass-input">
-                  </div>
+
+                <div id="vet-today-appointments-list" class="vet-today-list">
+                  <div class="vet-today-empty">Cargando tus citas de hoy...</div>
                 </div>
-                <div class="form-grid-2" style="margin-top: 0.65rem;">
-                  <div class="input-group">
-                    <label for="tech-paciente-raza">Raza / Edad</label>
-                    <input type="text" id="tech-paciente-raza" placeholder="Ej: Pastor Alemán, 4 años"
-                      class="glass-input">
-                  </div>
-                  <div class="input-group">
-                    <label for="tech-constantes">Constantes Previas (T°, FC, FR, Mucosas)</label>
-                    <input type="text" id="tech-constantes" placeholder="Ej: T° 38.6°C, FC 92 lpm, mucosas rosadas"
-                      class="glass-input">
-                  </div>
-                  <div class="input-group">
-                    <label for="tech-profesional-responsable">🩺 Médico de Turno / Atiende</label>
-                    <input type="text" id="tech-profesional-responsable" placeholder="Ej: Dra. Nombre Apellido / Dr. de Turno"
-                      class="glass-input">
-                  </div>
-                </div>
-                <div class="input-group" style="margin-top: 0.65rem;">
-                  <label for="tech-motivo">Motivo de Ingreso / Triaje Inicial *</label>
-                  <input type="text" id="tech-motivo"
-                    placeholder="Ej: Otitis bilateral y sacudida de cabeza hace 3 días" class="glass-input">
-                </div>
-                <div class="collab-tech-actions"
-                  style="margin-top: 0.85rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                  <button type="button" class="btn-action-primary" id="btn-submit-tech-intake" style="flex: 1;">
-                    ⚡ Sincronizar en Vivo con Pantalla del Veterinario
+
+                <div class="vet-today-actions">
+                  <button type="button" class="btn-action-primary vet-walkin-btn" id="btn-vet-attend-walkin">
+                    ➕ Atender consulta sin cita
+                  </button>
+                  <button type="button" class="btn-outline-small vet-upcoming-btn" id="btn-vet-toggle-upcoming">
+                    📅 Ver citas de los próximos días (<span id="vet-upcoming-count">0</span>)
                   </button>
                 </div>
-              </div>
 
-              <!-- Selector Opcional de Cita Previa -->
-              <div class="appointment-selector-box">
-                <label for="select-cita-contexto">Vincular a cita o admisión de técnico (pre-carga datos en
-                  SOAP):</label>
-                <select id="select-cita-contexto" class="custom-select">
-                  <option value="">-- Consulta espontánea / Sin cita previa --</option>
-                </select>
-                <div class="selected-cita-context-card hidden" id="selected-cita-context-card"></div>
-              </div>
-
-              <!-- Botón Gigante Táctil de Micrófono -->
-              <div class="mic-trigger-wrapper">
-                <button class="btn-mic-main" id="btn-start-record" aria-label="Iniciar dictado clínico">
-                  <div class="mic-icon-circle">
-                    <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                      stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                      <line x1="12" x2="12" y1="19" y2="22" />
-                    </svg>
+                <div id="vet-upcoming-appointments-wrap" class="vet-upcoming-wrap hidden">
+                  <div class="vet-upcoming-header">
+                    <strong>Próximos días agendados</strong>
+                    <button type="button" class="btn-link-subtle" id="btn-vet-go-full-agenda">Abrir Agenda completa →</button>
                   </div>
-                  <span class="mic-btn-label">Tocar para Dictar Ficha SOAP</span>
-                  <span class="mic-btn-hint">Soporta 1 o múltiples mascotas en una sola grabación</span>
-                </button>
-              </div>
-
-              <!-- Dictado Escrito / Simulador Multi-Paciente -->
-              <details class="text-dictation-details" id="text-dictation-details">
-                <summary>⌨️ Dictado por Texto o Prueba Multi-Paciente (2+ mascotas en 1 sesión)</summary>
-                <div class="text-dictation-body">
-                  <textarea id="input-text-dictation" rows="3" class="glass-textarea"
-                    placeholder="Escribe o pega el dictado de 1 o varias mascotas atendidas en la misma visita..."></textarea>
-                  <div class="text-dictation-actions">
-                    <button type="button" class="btn-outline-small" id="btn-demo-multipatient-text">
-                      🐾 Cargar Ejemplo 2 Mascotas (Max + Luna)
-                    </button>
-                    <button type="button" class="btn-action-primary" id="btn-submit-text-dictation">
-                      ✨ Estructurar Ficha(s) SOAP con IA
-                    </button>
-                  </div>
+                  <div id="vet-upcoming-appointments-list" class="vet-today-list"></div>
                 </div>
-              </details>
+              </div>
+
+              <!-- PASO B: Mascota 3D + Micrófono (y dictado escrito más abajo) -->
+              <div id="vet-home-step-dictate" class="vet-home-step hidden">
+                <div class="vet-dictate-topbar">
+                  <button type="button" class="btn-outline-small" id="btn-vet-back-to-agenda">← Volver a citas de hoy</button>
+                  <div class="vet-active-cita-pill" id="vet-active-cita-pill">Consulta espontánea · Sin cita</div>
+                </div>
+
+                <div class="vet-mascot-hero vet-mascot-hero-dictate">
+                  <div class="vet-mascot-bubble" role="status" aria-live="polite">
+                    <span id="vet-dictate-mascot-bubble-text">Habla con naturalidad durante la consulta. Transcribiré tu voz y estructuraré automáticamente la ficha clínica.</span>
+                  </div>
+                  <div class="vet-mascot-stage" id="vet-dictate-mascot-stage" title="Listo para escuchar"></div>
+                </div>
+
+                <!-- Selector interno sincronizado para mantener compatibilidad total con SOAP -->
+                <div class="appointment-selector-box sr-only" aria-hidden="true">
+                  <label for="select-cita-contexto">Cita vinculada</label>
+                  <select id="select-cita-contexto" class="custom-select">
+                    <option value="">-- Consulta espontánea / Sin cita previa --</option>
+                  </select>
+                </div>
+                <div class="selected-cita-context-card hidden" id="selected-cita-context-card"></div>
+
+                <!-- Botón Principal Táctil de Micrófono -->
+                <div class="mic-trigger-wrapper">
+                  <button class="btn-mic-main" id="btn-start-record" aria-label="Iniciar dictado clínico">
+                    <div class="mic-icon-circle">
+                      <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" x2="12" y1="19" y2="22" />
+                      </svg>
+                    </div>
+                    <span class="mic-btn-label">Tocar para Hablar y Crear Ficha SOAP</span>
+                    <span class="mic-btn-hint">Al terminar de hablar se abrirá la ficha para que la revises y completes si faltó algo</span>
+                  </button>
+                </div>
+
+                <!-- Opción secundaria más abajo: Escribir ficha manualmente -->
+                <details class="text-dictation-details" id="text-dictation-details">
+                  <summary>⌨️ ¿Prefieres escribir en vez de hablar? Abrir dictado por texto</summary>
+                  <div class="text-dictation-body">
+                    <textarea id="input-text-dictation" rows="3" class="glass-textarea"
+                      placeholder="Escribe o pega el detalle de la consulta (soporta 1 o varias mascotas en la misma visita)..."></textarea>
+                    <div class="text-dictation-actions">
+                      <button type="button" class="btn-outline-small" id="btn-demo-multipatient-text">
+                        🐾 Cargar Ejemplo 2 Mascotas (Max + Luna)
+                      </button>
+                      <button type="button" class="btn-action-primary" id="btn-submit-text-dictation">
+                        ✨ Estructurar Ficha(s) SOAP con IA
+                      </button>
+                    </div>
+                  </div>
+                </details>
+              </div>
 
               <!-- Tips Clínicos -->
               <div class="clinical-tips-grid">
@@ -1209,9 +1176,19 @@
                     </select>
                   </div>
                 </div>
-                <div class="form-group">
-                  <label for="cita-fecha">Fecha y Hora</label>
-                  <input type="datetime-local" id="cita-fecha" required>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="cita-fecha">Fecha y Hora</label>
+                    <input type="datetime-local" id="cita-fecha" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="cita-tipo-horario">Tipo de Horario</label>
+                    <select id="cita-tipo-horario">
+                      <option value="HORA_EXACTA">Hora puntual</option>
+                      <option value="MANANA_FLEX">Flexible · Bloque Mañana</option>
+                      <option value="TARDE_FLEX">Flexible · Bloque Tarde</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="form-group">
                   <label for="cita-motivo">Motivo Consulta</label>
@@ -1252,6 +1229,173 @@
               </div>
             </section>
           </div>
+
+          <!-- Configuración de Disponibilidad Horaria y Bloques Flexibles -->
+          <section class="panel-card glass-panel vet-schedule-config-panel" id="vet-schedule-config-panel" style="margin-top: 1.25rem; margin-bottom: 1.25rem;">
+            <div class="panel-header">
+              <h2>⏰ Disponibilidad y Bloques de Horario Flexible</h2>
+              <p>Define qué días y horas puntuales están disponibles para agendar, y especifica qué bloques usarás para citas con horario flexible.</p>
+            </div>
+
+            <div class="vet-schedule-grid">
+              <div class="vet-schedule-block">
+                <label class="vet-schedule-label">1. Días disponibles para atender</label>
+                <div class="vet-chip-group" id="agenda-days-chips">
+                  <button type="button" class="vet-chip active" data-day="LUN">Lun</button>
+                  <button type="button" class="vet-chip active" data-day="MAR">Mar</button>
+                  <button type="button" class="vet-chip active" data-day="MIE">Mié</button>
+                  <button type="button" class="vet-chip active" data-day="JUE">Jue</button>
+                  <button type="button" class="vet-chip active" data-day="VIE">Vie</button>
+                  <button type="button" class="vet-chip active" data-day="SAB">Sáb</button>
+                  <button type="button" class="vet-chip" data-day="DOM">Dom</button>
+                </div>
+              </div>
+
+              <div class="vet-schedule-block">
+                <label class="vet-schedule-label">2. Horas puntuales habilitadas</label>
+                <div class="vet-chip-group" id="agenda-hours-chips">
+                  <button type="button" class="vet-chip" data-hour="08:30">08:30</button>
+                  <button type="button" class="vet-chip" data-hour="09:00">09:00</button>
+                  <button type="button" class="vet-chip active" data-hour="09:30">09:30</button>
+                  <button type="button" class="vet-chip" data-hour="10:00">10:00</button>
+                  <button type="button" class="vet-chip active" data-hour="11:00">11:00</button>
+                  <button type="button" class="vet-chip" data-hour="12:00">12:00</button>
+                  <button type="button" class="vet-chip active" data-hour="12:30">12:30</button>
+                  <button type="button" class="vet-chip" data-hour="14:30">14:30</button>
+                  <button type="button" class="vet-chip active" data-hour="15:30">15:30</button>
+                  <button type="button" class="vet-chip" data-hour="16:30">16:30</button>
+                  <button type="button" class="vet-chip active" data-hour="17:00">17:00</button>
+                  <button type="button" class="vet-chip" data-hour="18:00">18:00</button>
+                  <button type="button" class="vet-chip active" data-hour="18:30">18:30</button>
+                  <button type="button" class="vet-chip" data-hour="19:30">19:30</button>
+                </div>
+              </div>
+
+              <div class="vet-schedule-block vet-flex-config-box">
+                <label class="vet-schedule-label">3. ¿Qué bloque de horario utilizarás para citas flexibles?</label>
+                <p class="vet-schedule-hint">Las citas flexibles siempre aparecerán al final de su bloque (después de tus horas puntuales).</p>
+                <div class="vet-flex-rows">
+                  <div class="vet-flex-row">
+                    <label class="vet-flex-toggle">
+                      <input type="checkbox" id="cfg-flex-manana-on" checked>
+                      <span><strong>Bloque Mañana</strong></span>
+                    </label>
+                    <div class="vet-flex-times">
+                      <input type="time" id="cfg-flex-manana-ini" value="10:00" class="glass-input">
+                      <span>a</span>
+                      <input type="time" id="cfg-flex-manana-fin" value="13:00" class="glass-input">
+                    </div>
+                  </div>
+                  <div class="vet-flex-row">
+                    <label class="vet-flex-toggle">
+                      <input type="checkbox" id="cfg-flex-tarde-on" checked>
+                      <span><strong>Bloque Tarde</strong></span>
+                    </label>
+                    <div class="vet-flex-times">
+                      <input type="time" id="cfg-flex-tarde-ini" value="15:00" class="glass-input">
+                      <span>a</span>
+                      <input type="time" id="cfg-flex-tarde-fin" value="19:00" class="glass-input">
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top: 1rem; display: flex; justify-content: flex-end; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+              <span id="vet-agenda-config-status" style="font-size: 0.84rem; opacity: 0.78;"></span>
+              <button type="button" class="btn-submit" id="btn-save-agenda-config" style="width: auto; padding: 0.72rem 1.35rem;">
+                💾 Guardar Horarios de Agenda
+              </button>
+            </div>
+          </section>
+
+          <!-- Herramienta opcional para clínicas con asistente/técnico (oculta del inicio) -->
+          <details class="vet-secondary-collab-details" style="margin-bottom: 1.25rem;">
+            <summary>⚙️ Opciones avanzadas de clínica (Ingreso previo por asistente / técnico)</summary>
+            <div style="margin-top: 0.85rem;">
+              <!-- Barra de Sincronización Colaborativa Técnico ➔ Veterinario en Tiempo Real -->
+              <div class="collab-sync-bar" id="collab-sync-bar">
+                <div class="collab-sync-status">
+                  <span class="collab-live-dot" id="collab-live-dot"></span>
+                  <span id="collab-sync-label">Sincronización Colaborativa en Vivo (Técnico ➔ Vet)</span>
+                </div>
+                <button type="button" class="btn-toggle-tech-intake" id="btn-toggle-tech-intake">
+                  🧑‍🔬 Modo Técnico / Ingreso Inicial
+                </button>
+              </div>
+
+              <!-- Panel Desplegable: Carga Inicial por Técnico / Recepción -->
+              <div class="collab-tech-panel hidden" id="collab-tech-panel">
+                <div class="collab-tech-header">
+                  <strong>🧑‍🔬 Admisión Rápida por Técnico Veterinario</strong>
+                  <p>Carga los datos iniciales y constantes vitales; aparecerán al instante en la pantalla del Médico
+                    Veterinario.</p>
+                </div>
+                <div class="form-grid-2">
+                  <div class="input-group">
+                    <label for="tech-tutor-nombre">Nombre del Tutor *</label>
+                    <input type="text" id="tech-tutor-nombre" placeholder="Ej: Roberto Gómez" class="glass-input">
+                  </div>
+                  <div class="input-group">
+                    <label for="tech-tutor-telefono">WhatsApp Tutor *</label>
+                    <input type="tel" id="tech-tutor-telefono" placeholder="+56991234567" class="glass-input font-mono">
+                  </div>
+                </div>
+                <div class="form-grid-3" style="margin-top: 0.65rem;">
+                  <div class="input-group">
+                    <label for="tech-paciente-nombre">Mascota *</label>
+                    <input type="text" id="tech-paciente-nombre" placeholder="Ej: Thor" class="glass-input">
+                  </div>
+                  <div class="input-group">
+                    <label for="tech-paciente-especie">Especie</label>
+                    <select id="tech-paciente-especie" class="glass-input">
+                      <option value="Canino">Canino 🐶</option>
+                      <option value="Felino">Felino 🐱</option>
+                      <option value="Conejo">Conejo 🐰</option>
+                      <option value="Cuy">Cuy 🐹</option>
+                      <option value="Erizo">Erizo 🦔</option>
+                      <option value="Exótico">Exótico 🦜</option>
+                    </select>
+                  </div>
+                  <div class="input-group">
+                    <label for="tech-paciente-peso">Peso (kg)</label>
+                    <input type="number" id="tech-paciente-peso" step="0.1" min="0" placeholder="Ej: 18.4"
+                      class="glass-input">
+                  </div>
+                </div>
+                <div class="form-grid-2" style="margin-top: 0.65rem;">
+                  <div class="input-group">
+                    <label for="tech-paciente-raza">Raza / Edad</label>
+                    <input type="text" id="tech-paciente-raza" placeholder="Ej: Pastor Alemán, 4 años"
+                      class="glass-input">
+                  </div>
+                  <div class="input-group">
+                    <label for="tech-constantes">Constantes Previas (T°, FC, FR, Mucosas)</label>
+                    <input type="text" id="tech-constantes" placeholder="Ej: T° 38.6°C, FC 92 lpm, mucosas rosadas"
+                      class="glass-input">
+                  </div>
+                  <div class="input-group">
+                    <label for="tech-profesional-responsable">🩺 Médico de Turno / Atiende</label>
+                    <input type="text" id="tech-profesional-responsable" placeholder="Ej: Dra. Nombre Apellido / Dr. de Turno"
+                      class="glass-input">
+                  </div>
+                </div>
+                <div class="input-group" style="margin-top: 0.65rem;">
+                  <label for="tech-motivo">Motivo de Ingreso / Triaje Inicial *</label>
+                  <input type="text" id="tech-motivo"
+                    placeholder="Ej: Otitis bilateral y sacudida de cabeza hace 3 días" class="glass-input">
+                </div>
+                <div class="collab-tech-actions"
+                  style="margin-top: 0.85rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                  <button type="button" class="btn-action-primary" id="btn-submit-tech-intake" style="flex: 1;">
+                    ⚡ Sincronizar en Vivo con Pantalla del Veterinario
+                  </button>
+                </div>
+              </div>
+
+
+            </div>
+          </details>
 
           <!-- Panel de Suscriptores Membresía Cuidado Continuo ($8.990/mes) -->
           <section class="panel-card glass-panel" id="vet-memberships-panel" style="margin-top: 1.25rem;">
@@ -1332,6 +1476,146 @@
 
         <!-- TAB 4: LÁMINAS EDUCATIVAS, FIRMA MANUSCRITA, QR 24H Y GUÍAS -->
         <section class="tab-pane hidden" id="tab-educacion" role="tabpanel">
+          <!-- 1. ESTUDIO DE MARCA INTERACTIVO (SIEMPRE PRIMERO) -->
+          <section class="panel-card glass-panel vet-studio-panel" id="vet-branding-config-panel" style="display:none;">
+                <div class="vet-studio-header">
+                  <div>
+                    <span class="vet-studio-eyebrow">✨ ESTUDIO DE MARCA INTERACTIVO</span>
+                    <h2>Diseña tu Portal Clínico en Vivo</h2>
+                    <p>Elige un frasco de color y tu mascota 3D, mira el celular en tiempo real y empaca tu link listo para compartir.</p>
+                  </div>
+                  <button type="button" class="btn-close-modal" id="btn-close-vet-branding-panel" title="Cerrar estudio">&times;</button>
+                </div>
+
+                <div class="vet-studio-workspace" id="vet-studio-workspace">
+                  <!-- Columna Izquierda: 5 Frascos de Color -->
+                  <div class="vet-studio-tray">
+                    <div class="vet-studio-tray-title">🎨 Paletas Clínicas (5)</div>
+                    <div id="vet-palette-grid" class="vet-studio-jars-grid"></div>
+                  </div>
+
+                  <!-- Centro: Mockup de Celular Interactivo + Caja de Lanzamiento -->
+                  <div class="vet-studio-center">
+                    <div class="vet-studio-phone" id="vet-studio-phone">
+                      <div class="vet-studio-splash" id="vet-studio-splash"></div>
+                      <div class="vet-studio-phone-notch"></div>
+
+                      <div class="vet-studio-phone-topbar" id="vet-studio-phone-header">
+                        <span class="vet-studio-phone-doc" id="vet-studio-phone-doctor">Tu Clínica</span>
+                        <span class="vet-studio-phone-pill" id="vet-studio-phone-badge-247">● 24/7</span>
+                      </div>
+
+                      <div class="vet-studio-phone-body">
+                        <div class="vet-studio-phone-bubble" id="vet-studio-phone-bubble">
+                          Hola, soy el asistente de <strong id="vet-studio-bubble-doc">tu clínica</strong>
+                        </div>
+                        <div class="vet-studio-phone-mascot" id="vet-studio-phone-mascot"></div>
+
+                        <div class="vet-studio-phone-channels">
+                          <div class="vet-studio-mini-chan">
+                            <span class="vet-studio-mini-mic">🎙️</span>
+                            <small>Hablar</small>
+                          </div>
+                          <div class="vet-studio-mini-chan">
+                            <span class="vet-studio-mini-input">Escribir...</span>
+                          </div>
+                        </div>
+
+                        <div class="vet-studio-phone-float-mem" id="vet-studio-phone-mem-pill">
+                          <span>🛡️ Membresía $8.990</span>
+                          <span class="vet-studio-mem-tag">Suscribir</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Overlay de Caja Sellada tras Guardar y Empacar -->
+                    <div class="vet-studio-box-overlay hidden" id="vet-studio-box-overlay">
+                      <div class="vet-studio-box-card" id="vet-studio-box-card">
+                        <span class="vet-studio-box-seal">📦 PORTAL EMPACADO Y GUARDADO EN BD</span>
+                        <h3 id="vet-studio-box-title">¡Tu clínica está lista!</h3>
+                        <div class="vet-studio-box-qr-wrap">
+                          <img id="vet-studio-box-qr" class="vet-studio-box-qr" alt="Código QR de tu portal" />
+                        </div>
+                        <div class="vet-studio-box-url-row">
+                          <code id="vet-studio-box-url">?vet=tu-clinica</code>
+                          <button type="button" id="btn-vet-studio-copy-url" class="btn-vet-studio-copy">📋 Copiar</button>
+                        </div>
+                        <div class="vet-studio-box-actions">
+                          <button type="button" id="btn-vet-studio-open-portal" class="btn-vet-brand-save">👁️ Abrir Portal Tutor</button>
+                          <button type="button" id="btn-vet-studio-reopen" class="btn-vet-brand-secondary">✏️ Seguir editando</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Columna Derecha: 3 Mascotas 3D + Módulos en Vista Previa -->
+                  <div class="vet-studio-tray">
+                    <div class="vet-studio-tray-title" id="vet-studio-mascots-title">🐾 Mascotas 3D</div>
+                    <div id="vet-silhouette-grid" class="vet-studio-mascots-grid"></div>
+
+                    <div class="vet-studio-tray-title" style="margin-top:0.9rem;">🧩 Elementos en Vista Previa</div>
+                    <div class="vet-studio-toggles">
+                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-mem" data-target="mem">
+                        <span>🛡️ Membresía flotante</span>
+                        <span class="vet-toggle-dot">ON</span>
+                      </button>
+                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-247" data-target="247">
+                        <span>🌙 Badge Recepción 24/7</span>
+                        <span class="vet-toggle-dot">ON</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Barra inferior de acciones -->
+                <div class="vet-studio-footer">
+                  <div class="vet-studio-footer-left">
+                    <button type="button" id="btn-vet-save-branding" class="btn-vet-studio-pack">
+                      📦 Empacar y Publicar Portal
+                    </button>
+                    <button type="button" id="btn-vet-load-branding" class="btn-vet-brand-secondary">
+                      ↻ Recargar Actual
+                    </button>
+                    <button type="button" id="btn-vet-open-client-preview" class="btn-vet-brand-secondary">
+                      👁️ Ver Portal Tutor
+                    </button>
+                  </div>
+                  <span id="vet-branding-status" class="vet-branding-status-text"></span>
+                </div>
+
+              </section>
+
+          <!-- 2. CANDADO OBLIGATORIO: FIRMA CLÍNICA + CONTRATO DPA LEY 21.719 -->
+          <!-- Candado Obligatorio: Firma Clínica + Contrato DPA Ley 21.719 -->
+        <section id="vet-compliance-gate-banner" class="vet-compliance-gate glass-panel hidden" role="alert">
+          <div class="vet-gate-header">
+            <span class="badge-tag">🛡️ Activación Obligatoria · Ley 21.719</span>
+            <h3>Completa tu Firma y Contrato DPA para activar el Portal Clínico</h3>
+            <p>Por cumplimiento legal, el dictado SOAP, la agenda y el historial se habilitan en cuanto registres tu firma clínica y selles tu Contrato DPA. Mientras tanto puedes configurar tu <strong>Estudio de Marca</strong>.</p>
+          </div>
+          <div class="vet-gate-steps">
+            <div class="vet-gate-step" id="vet-gate-step-1">
+              <div class="vet-gate-step-info">
+                <span class="vet-gate-step-badge" id="vet-gate-step-1-badge">Paso 1 · Pendiente</span>
+                <strong>Registrar tu Firma Clínica</strong>
+                <p>Dibuja tu firma una sola vez para sellar tu contrato y tus recetas PDF.</p>
+              </div>
+              <button type="button" class="btn-action-primary" id="btn-gate-go-signature">✍️ Ir a Registrar Firma</button>
+            </div>
+            <div class="vet-gate-step" id="vet-gate-step-2">
+              <div class="vet-gate-step-info">
+                <span class="vet-gate-step-badge" id="vet-gate-step-2-badge">Paso 2 · Bloqueado</span>
+                <strong>Firmar y Sellar Contrato DPA</strong>
+                <p>Completa tus datos profesionales, acepta expresamente y sella con tu firma registrada.</p>
+              </div>
+              <button type="button" class="btn-action-primary" id="btn-gate-open-dpa" disabled>🛡️ Firmar Contrato DPA</button>
+            </div>
+          </div>
+          <div class="vet-gate-footer">
+            <button type="button" class="btn-outline-small" id="btn-gate-open-studio">✨ Abrir Estudio de Marca</button>
+          </div>
+        </section>
+
           <div class="dashboard-grid" style="margin-bottom: 1.25rem;">
             <!-- Tarjeta 1: Pad de Firma Dibujada por Doctor -->
             <section class="panel-card glass-panel">
@@ -1346,7 +1630,7 @@
                 </div>
                 <div class="form-group">
                   <label>Dibuja con el mouse o con el dedo:</label>
-                  <div style="background:#ffffff; border:2px dashed rgba(233,30,99,0.45); border-radius:12px; padding:6px; text-align:center;">
+                  <div style="background:#ffffff; border:2px dashed color-mix(in srgb, var(--teal-primary, #0D9488) 40%, transparent); border-radius:16px; padding:10px; text-align:center;">
                     <canvas id="vet-signature-canvas" width="440" height="150"
                       style="width:100%; max-width:440px; height:150px; touch-action:none; cursor:crosshair; display:block; margin:0 auto; background:#ffffff;"></canvas>
                   </div>
@@ -1370,7 +1654,7 @@
               </div>
               <div style="text-align:center; padding:0.5rem 0;">
                 <img id="vet-qr-img" src="" alt="Código QR WhatsApp Doctora"
-                  style="width:200px; height:200px; border-radius:14px; border:2px solid rgba(233,30,99,0.28); background:#ffffff; padding:6px;">
+                  style="width:200px; height:200px; border-radius:14px; border:2px solid color-mix(in srgb, var(--teal-primary, #0D9488) 28%, transparent); background:#ffffff; padding:6px;">
                 <div style="margin-top:0.75rem; display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
                   <a id="btn-download-vet-qr" href="#" download="QR_Consulta_CoVet.png" class="btn-action-primary" style="text-decoration:none; padding:0.5rem 0.9rem; font-size:0.86rem;">
                     ⬇️ Descargar QR para Imprimir
@@ -1498,7 +1782,7 @@
 
           <!-- Guías de Uso del Médico (Obligatoria + Manual Completo) -->
           <div class="dashboard-grid edu-guides-grid">
-            <section class="panel-card glass-panel" style="border-left:4px solid #e91e63;">
+            <section class="panel-card glass-panel" style="border-left:4px solid var(--teal-primary, #0D9488);">
               <div class="panel-header">
                 <h2>⚠️ 1. Reglas Básicas Obligatorias (Memorizar)</h2>
                 <p>Lo que SÍ o SÍ debe decirle el médico al tutor para que todo salga gratis y automático</p>
@@ -1511,7 +1795,7 @@
               </div>
             </section>
 
-            <section class="panel-card glass-panel" style="border-left:4px solid #0d9488;">
+            <section class="panel-card glass-panel" style="border-left:4px solid var(--teal-hover, var(--teal-primary, #0F766E));">
               <div class="panel-header">
                 <h2>📘 2. Manual General de Uso por Sección</h2>
                 <p>Resumen operativo de todas las funciones listas para tu clínica</p>
@@ -1530,113 +1814,6 @@
                           <!-- ======================================================= -->
               <!-- ESTUDIO INTERACTIVO DE MARCA (MÉDICO AUTENTICADO)        -->
               <!-- ======================================================= -->
-              <section class="panel-card glass-panel vet-studio-panel" id="vet-branding-config-panel" style="display:none;">
-                <div class="vet-studio-header">
-                  <div>
-                    <span class="vet-studio-eyebrow">✨ ESTUDIO DE MARCA INTERACTIVO</span>
-                    <h2>Diseña tu Portal Clínico en Vivo</h2>
-                    <p>Elige un frasco de color y tu mascota 3D, mira el celular en tiempo real y empaca tu link listo para compartir.</p>
-                  </div>
-                  <button type="button" class="btn-close-modal" id="btn-close-vet-branding-panel" title="Cerrar estudio">&times;</button>
-                </div>
-
-                <div class="vet-studio-workspace" id="vet-studio-workspace">
-                  <!-- Columna Izquierda: 5 Frascos de Color -->
-                  <div class="vet-studio-tray">
-                    <div class="vet-studio-tray-title">🎨 Paletas Clínicas (5)</div>
-                    <div id="vet-palette-grid" class="vet-studio-jars-grid"></div>
-                  </div>
-
-                  <!-- Centro: Mockup de Celular Interactivo + Caja de Lanzamiento -->
-                  <div class="vet-studio-center">
-                    <div class="vet-studio-phone" id="vet-studio-phone">
-                      <div class="vet-studio-splash" id="vet-studio-splash"></div>
-                      <div class="vet-studio-phone-notch"></div>
-
-                      <div class="vet-studio-phone-topbar" id="vet-studio-phone-header">
-                        <span class="vet-studio-phone-doc" id="vet-studio-phone-doctor">Tu Clínica</span>
-                        <span class="vet-studio-phone-pill" id="vet-studio-phone-badge-247">● 24/7</span>
-                      </div>
-
-                      <div class="vet-studio-phone-body">
-                        <div class="vet-studio-phone-bubble" id="vet-studio-phone-bubble">
-                          Hola, soy el asistente de <strong id="vet-studio-bubble-doc">tu clínica</strong>
-                        </div>
-                        <div class="vet-studio-phone-mascot" id="vet-studio-phone-mascot"></div>
-
-                        <div class="vet-studio-phone-channels">
-                          <div class="vet-studio-mini-chan">
-                            <span class="vet-studio-mini-mic">🎙️</span>
-                            <small>Hablar</small>
-                          </div>
-                          <div class="vet-studio-mini-chan">
-                            <span class="vet-studio-mini-input">Escribir...</span>
-                          </div>
-                        </div>
-
-                        <div class="vet-studio-phone-float-mem" id="vet-studio-phone-mem-pill">
-                          <span>🛡️ Membresía $8.990</span>
-                          <span class="vet-studio-mem-tag">Suscribir</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Overlay de Caja Sellada tras Guardar y Empacar -->
-                    <div class="vet-studio-box-overlay hidden" id="vet-studio-box-overlay">
-                      <div class="vet-studio-box-card" id="vet-studio-box-card">
-                        <span class="vet-studio-box-seal">📦 PORTAL EMPACADO Y GUARDADO EN BD</span>
-                        <h3 id="vet-studio-box-title">¡Tu clínica está lista!</h3>
-                        <div class="vet-studio-box-qr-wrap">
-                          <img id="vet-studio-box-qr" class="vet-studio-box-qr" alt="Código QR de tu portal" />
-                        </div>
-                        <div class="vet-studio-box-url-row">
-                          <code id="vet-studio-box-url">?vet=tu-clinica</code>
-                          <button type="button" id="btn-vet-studio-copy-url" class="btn-vet-studio-copy">📋 Copiar</button>
-                        </div>
-                        <div class="vet-studio-box-actions">
-                          <button type="button" id="btn-vet-studio-open-portal" class="btn-vet-brand-save">👁️ Abrir Portal Tutor</button>
-                          <button type="button" id="btn-vet-studio-reopen" class="btn-vet-brand-secondary">✏️ Seguir editando</button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Columna Derecha: 3 Mascotas 3D + Módulos en Vista Previa -->
-                  <div class="vet-studio-tray">
-                    <div class="vet-studio-tray-title" id="vet-studio-mascots-title">🐾 Mascotas 3D</div>
-                    <div id="vet-silhouette-grid" class="vet-studio-mascots-grid"></div>
-
-                    <div class="vet-studio-tray-title" style="margin-top:0.9rem;">🧩 Elementos en Vista Previa</div>
-                    <div class="vet-studio-toggles">
-                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-mem" data-target="mem">
-                        <span>🛡️ Membresía flotante</span>
-                        <span class="vet-toggle-dot">ON</span>
-                      </button>
-                      <button type="button" class="vet-studio-toggle active" id="toggle-studio-247" data-target="247">
-                        <span>🌙 Badge Recepción 24/7</span>
-                        <span class="vet-toggle-dot">ON</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Barra inferior de acciones -->
-                <div class="vet-studio-footer">
-                  <div class="vet-studio-footer-left">
-                    <button type="button" id="btn-vet-save-branding" class="btn-vet-studio-pack">
-                      📦 Empacar y Publicar Portal
-                    </button>
-                    <button type="button" id="btn-vet-load-branding" class="btn-vet-brand-secondary">
-                      ↻ Recargar Actual
-                    </button>
-                    <button type="button" id="btn-vet-open-client-preview" class="btn-vet-brand-secondary">
-                      👁️ Ver Portal Tutor
-                    </button>
-                  </div>
-                  <span id="vet-branding-status" class="vet-branding-status-text"></span>
-                </div>
-
-              </section>
           </div>
         </section>
       </main>
@@ -2565,7 +2742,8 @@
               Tratamiento</strong> y CoVet SpA el <strong>Encargado</strong>. Suscribe este contrato para blindar tu
             práctica ante multas de la APDP.
           </p>
-          <form id="form-sign-dpa" class="dpa-sign-form">
+          <div id="dpa-sig-gate-box" class="dpa-sig-gate-box hidden"></div>
+          <form id="form-sign-dpa" class="dpa-sign-form" autocomplete="off">
             <div class="input-group" style="margin-bottom: 0.85rem;">
               <label for="dpa-vet-nombre" style="font-size: 0.85rem; font-weight: 700;">Nombre Completo Profesional
                 *</label>
@@ -2591,7 +2769,7 @@
             <div
               style="margin-bottom: 1.25rem; padding: 0.75rem 1rem; background: rgba(13, 148, 136, 0.08); border: 1px solid var(--teal-primary, #0D9488); border-radius: 8px;">
               <label style="display: flex; gap: 0.6rem; cursor: pointer; font-size: 0.85rem; align-items: flex-start;">
-                <input type="checkbox" id="dpa-check-terms" checked required
+                <input type="checkbox" id="dpa-check-terms" required
                   style="margin-top: 3px; accent-color: var(--teal-primary, #0D9488);">
                 <span>Acepto y suscribo el Contrato de Encargo de Tratamiento de Datos Personales (DPA v1.0) conforme al
                   Art. 21 Ley 21.719 con firma electrónica HMAC-SHA256.</span>

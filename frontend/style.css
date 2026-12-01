@@ -11389,3 +11389,917 @@ body:not(.admin-show-hidden-vet-ui) #btn-approve-visible-edu {
   background: var(--palette-primary, var(--teal-primary, #0D9488)) !important;
   color: #ffffff !important;
 }
+
+
+/* === COVET GLOBAL VISUAL POLISH v2 (MOBILE + DESKTOP + ALL SESSIONS) === */
+body:not(.covet-landing-active) {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.01em;
+}
+
+/* Superficies y tarjetas globales (Vet + Tutor) */
+body:not(.covet-landing-active):not([data-theme="sun-contrast"]) .glass-panel,
+body:not(.covet-landing-active):not([data-theme="sun-contrast"]) .idle-card,
+body:not(.covet-landing-active):not([data-theme="sun-contrast"]) .collab-sync-bar,
+body:not(.covet-landing-active):not([data-theme="sun-contrast"]) .text-dictation-details {
+  background: var(--bg-card);
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 14%, rgba(15, 23, 42, 0.08));
+  border-radius: 20px;
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Cabecera clínica ordenada y legible */
+.brand-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.brand-subtitle {
+  margin-top: 0.25rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  opacity: 0.78;
+}
+
+.badge-tag,
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--teal-primary) 11%, transparent);
+  color: var(--teal-primary);
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 24%, transparent);
+}
+
+.btn-dpa-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--teal-primary);
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 28%, transparent);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.btn-dpa-badge:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--teal-primary) 16%, transparent);
+}
+
+/* Corrección de barra de pestañas (cero solapamiento en móvil y desktop) */
+nav:has(.tab-btn) {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+  gap: 0.4rem !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 0.38rem !important;
+  border-radius: 16px !important;
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 14%, rgba(15, 23, 42, 0.08)) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+}
+
+nav:has(.tab-btn)::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-btn {
+  flex: 1 0 auto !important;
+  white-space: nowrap !important;
+  min-height: 40px;
+  padding: 0.6rem 0.95rem !important;
+  border-radius: 12px !important;
+  font-size: 0.84rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em;
+}
+
+.tab-btn.active {
+  background: linear-gradient(135deg, var(--teal-primary), color-mix(in srgb, var(--teal-primary) 78%, #0f172a)) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--teal-primary) 32%, transparent) !important;
+}
+
+.tab-btn.active .tab-counter {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Sección Dictado en Terreno: jerarquía y respiración */
+.idle-card {
+  padding: clamp(1.25rem, 3vw, 2.25rem) !important;
+}
+
+.idle-header {
+  text-align: center;
+  max-width: 560px;
+  margin: 0 auto 1.5rem;
+}
+
+.idle-header h2 {
+  margin: 0.75rem 0 0.5rem;
+  font-size: clamp(1.55rem, 4.5vw, 2.05rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.idle-header p {
+  font-size: 0.94rem;
+  line-height: 1.55;
+  opacity: 0.8;
+  margin: 0;
+}
+
+/* Botón principal de micrófono con alto contraste dinámico */
+.mic-icon-circle {
+  background: linear-gradient(145deg, var(--teal-primary), color-mix(in srgb, var(--teal-hover, var(--teal-primary)) 85%, #0f172a)) !important;
+  color: #ffffff !important;
+  box-shadow: 0 14px 32px color-mix(in srgb, var(--teal-primary) 36%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.28) !important;
+  border: 3px solid color-mix(in srgb, var(--teal-primary) 22%, #ffffff) !important;
+  transition: transform 0.22s ease, box-shadow 0.22s ease !important;
+}
+
+.mic-icon-circle svg {
+  stroke: #ffffff !important;
+}
+
+.btn-mic-main:hover .mic-icon-circle,
+.btn-mic-main:active .mic-icon-circle {
+  transform: scale(1.05);
+  box-shadow: 0 18px 40px color-mix(in srgb, var(--teal-primary) 48%, transparent) !important;
+}
+
+.mic-btn-label {
+  margin-top: 0.9rem;
+  font-size: 1.1rem !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.02em;
+}
+
+.mic-btn-hint {
+  margin-top: 0.25rem;
+  font-size: 0.84rem !important;
+  opacity: 0.76;
+}
+
+/* Barra colaborativa y acordeón de texto */
+.collab-sync-bar {
+  padding: 0.95rem 1.1rem !important;
+  gap: 0.75rem;
+}
+
+.text-dictation-details {
+  margin-top: 1.25rem;
+  padding: 0.95rem 1.1rem !important;
+}
+
+.text-dictation-details summary {
+  font-weight: 700;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+/* Selectores e inputs globales más limpios */
+body:not(.covet-landing-active) select,
+body:not(.covet-landing-active) input[type="text"],
+body:not(.covet-landing-active) input[type="email"],
+body:not(.covet-landing-active) input[type="password"],
+body:not(.covet-landing-active) textarea {
+  border-radius: 14px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+body:not(.covet-landing-active) select:focus,
+body:not(.covet-landing-active) input:focus,
+body:not(.covet-landing-active) textarea:focus {
+  outline: none;
+  border-color: var(--teal-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal-primary) 16%, transparent);
+}
+
+/* Ajustes móviles globales (Vet + Tutor) */
+@media (max-width: 768px) {
+  .app-main {
+    padding-left: 0.85rem;
+    padding-right: 0.85rem;
+    padding-bottom: 5.5rem;
+  }
+
+  .tab-btn {
+    flex: 0 0 auto !important;
+    padding: 0.58rem 0.9rem !important;
+    font-size: 0.82rem !important;
+  }
+
+  .collab-sync-bar {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+}
+
+
+/* === COVET COMPLIANCE GATE (FIRMA + DPA LEY 21.719) === */
+.vet-compliance-gate {
+  margin: 0 auto 1.25rem;
+  padding: clamp(1.15rem, 3vw, 1.65rem);
+  border: 1.5px solid color-mix(in srgb, var(--teal-primary) 34%, transparent) !important;
+}
+
+.vet-gate-header h3 {
+  margin: 0.65rem 0 0.4rem;
+  font-size: clamp(1.18rem, 3.6vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+}
+
+.vet-gate-header p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  opacity: 0.84;
+}
+
+.vet-gate-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.85rem;
+  margin-top: 1.1rem;
+}
+
+.vet-gate-step {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--teal-primary) 5%, var(--bg-card));
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 18%, rgba(15, 23, 42, 0.08));
+}
+
+.vet-gate-step.is-done {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.vet-gate-step-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--teal-primary);
+  margin-bottom: 0.35rem;
+}
+
+.vet-gate-step.is-done .vet-gate-step-badge {
+  color: #059669;
+}
+
+.vet-gate-step-info strong {
+  display: block;
+  font-size: 0.98rem;
+  margin-bottom: 0.25rem;
+}
+
+.vet-gate-step-info p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  opacity: 0.8;
+}
+
+.vet-gate-step button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.vet-gate-footer {
+  margin-top: 1rem;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dpa-sig-gate-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+}
+
+.dpa-sig-gate-box.is-missing {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.dpa-sig-gate-box.is-ready {
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+}
+
+.dpa-sig-gate-box p {
+  margin: 0.2rem 0 0;
+  opacity: 0.84;
+}
+
+.dpa-sig-thumb {
+  max-height: 44px;
+  max-width: 150px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+/* Cuando falta Firma o DPA: bloquear pestañas clínicas y dejar activas solo Firma + Estudio de Marca */
+#view-vet.vet-compliance-locked #tab-btn-soap,
+#view-vet.vet-compliance-locked #tab-btn-agenda,
+#view-vet.vet-compliance-locked #tab-btn-history {
+  opacity: 0.45;
+}
+
+#view-vet.vet-compliance-locked #tab-soap,
+#view-vet.vet-compliance-locked #tab-agenda,
+#view-vet.vet-compliance-locked #tab-history {
+  display: none !important;
+}
+
+#view-vet.vet-compliance-locked #tab-educacion .panel-card:not(:has(#vet-signature-canvas)):not(#vet-branding-config-panel) {
+  opacity: 0.35;
+  pointer-events: none;
+  filter: grayscale(0.45);
+}
+
+
+/* === COVET BLOQUE 2: HOME MASCOTA 3D + CITAS ORDENADAS + AGENDA FLEXIBLE === */
+.vet-home-shell {
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.vet-mascot-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  margin-bottom: 1.35rem;
+}
+
+.vet-mascot-bubble {
+  position: relative;
+  max-width: 560px;
+  padding: 0.9rem 1.2rem;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--teal-primary) 9%, var(--bg-card));
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 24%, transparent);
+  font-size: 0.94rem;
+  font-weight: 600;
+  line-height: 1.48;
+  box-shadow: 0 8px 24px -10px color-mix(in srgb, var(--teal-primary) 22%, transparent);
+}
+
+.vet-mascot-stage {
+  width: 148px;
+  height: 148px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--teal-primary) 16%, transparent) 0%, transparent 72%);
+}
+
+.vet-mascot-3d-img {
+  width: 136px;
+  height: 136px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 22px rgba(15, 23, 42, 0.14));
+  transition: transform 0.25s ease;
+}
+
+.vet-mascot-stage:hover .vet-mascot-3d-img {
+  transform: translateY(-4px) scale(1.03);
+}
+
+.vet-agenda-today-header {
+  text-align: center;
+  margin-bottom: 1.15rem;
+}
+
+.vet-agenda-today-header h2 {
+  margin: 0.55rem 0 0.35rem;
+  font-size: clamp(1.35rem, 4vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.vet-agenda-today-header p {
+  margin: 0 auto;
+  max-width: 540px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  opacity: 0.78;
+}
+
+.vet-today-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.vet-today-card {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1rem 1.1rem;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1.5px solid color-mix(in srgb, var(--teal-primary) 18%, rgba(15, 23, 42, 0.08));
+  cursor: pointer;
+  font-family: var(--font-sans);
+  color: inherit;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.vet-today-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--teal-primary);
+  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--teal-primary) 34%, transparent);
+}
+
+.vet-today-card.is-flexible {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--teal-primary) 4%, var(--bg-card));
+}
+
+.vet-today-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.vet-time-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.7rem;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--teal-primary) 14%, transparent);
+  color: var(--teal-primary);
+}
+
+.vet-time-pill.is-flex {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+
+.vet-mod-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+  text-transform: uppercase;
+}
+
+.vet-today-card-main strong {
+  font-size: 1.02rem;
+  letter-spacing: -0.015em;
+}
+
+.vet-pet-species {
+  font-weight: 500;
+  opacity: 0.7;
+  font-size: 0.88rem;
+}
+
+.vet-today-card-main p {
+  margin: 0.2rem 0 0;
+  font-size: 0.86rem;
+  opacity: 0.82;
+  line-height: 1.4;
+}
+
+.vet-today-card-cta {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--teal-primary);
+  margin-top: 0.15rem;
+}
+
+.vet-today-empty {
+  text-align: center;
+  padding: 1.35rem 1rem;
+  border-radius: 16px;
+  border: 1px dashed color-mix(in srgb, var(--teal-primary) 26%, rgba(15, 23, 42, 0.14));
+  background: color-mix(in srgb, var(--teal-primary) 4%, transparent);
+}
+
+.vet-today-empty p {
+  margin: 0.3rem 0 0;
+  font-size: 0.86rem;
+  opacity: 0.78;
+}
+
+.vet-today-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 1.2rem;
+}
+
+.vet-walkin-btn,
+.vet-upcoming-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 0.85rem 1.15rem !important;
+  border-radius: 14px !important;
+  font-weight: 700 !important;
+}
+
+.vet-upcoming-wrap {
+  margin-top: 1.15rem;
+  padding-top: 1rem;
+  border-top: 1px solid color-mix(in srgb, var(--teal-primary) 14%, rgba(15, 23, 42, 0.08));
+}
+
+.vet-upcoming-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+  gap: 0.5rem;
+}
+
+.btn-link-subtle {
+  background: none;
+  border: none;
+  color: var(--teal-primary);
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+  padding: 0.25rem 0.4rem;
+}
+
+.vet-dictate-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.vet-active-cita-pill {
+  padding: 0.42rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--teal-primary) 12%, transparent);
+  color: var(--teal-primary);
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 26%, transparent);
+}
+
+/* Configuración de horarios disponibles y bloques flexibles en Agenda */
+.vet-schedule-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.vet-schedule-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  margin-bottom: 0.55rem;
+}
+
+.vet-schedule-hint {
+  margin: -0.25rem 0 0.75rem;
+  font-size: 0.82rem;
+  opacity: 0.76;
+}
+
+.vet-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.vet-chip {
+  padding: 0.45rem 0.82rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 22%, rgba(15, 23, 42, 0.12));
+  background: var(--bg-card);
+  color: inherit;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.vet-chip.active {
+  background: var(--teal-primary);
+  color: #ffffff;
+  border-color: var(--teal-primary);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--teal-primary) 30%, transparent);
+}
+
+.vet-flex-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.vet-flex-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--teal-primary) 5%, var(--bg-card));
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 16%, rgba(15, 23, 42, 0.08));
+}
+
+.vet-flex-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.vet-flex-toggle input {
+  accent-color: var(--teal-primary);
+  width: 16px;
+  height: 16px;
+}
+
+.vet-flex-times {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.vet-flex-times input[type="time"] {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.85rem;
+  border-radius: 10px;
+}
+
+.vet-secondary-collab-details {
+  padding: 0.9rem 1.1rem;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1px solid color-mix(in srgb, var(--teal-primary) 14%, rgba(15, 23, 42, 0.08));
+}
+
+.vet-secondary-collab-details summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+@media (min-width: 640px) {
+  .vet-today-actions {
+    flex-direction: row;
+  }
+  .vet-walkin-btn,
+  .vet-upcoming-btn {
+    flex: 1;
+  }
+}
+
+
+/* === COVET GLOBAL EDITORIAL POLISH v3 (BUTTONS + STUDIO FIRST + CLEAN CARDS) === */
+/* 1. Ícono de marca en cabecera con contraste real y paleta dinámica */
+#view-vet .brand-logo,
+#view-client .brand-logo {
+  background: linear-gradient(135deg, var(--teal-primary, #0D9488), color-mix(in srgb, var(--teal-hover, var(--teal-primary, #0F766E)) 82%, #0f172a)) !important;
+  color: #ffffff !important;
+  border-radius: 16px !important;
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--teal-primary, #0D9488) 48%, transparent) !important;
+}
+
+#view-vet .brand-logo svg,
+#view-client .brand-logo svg {
+  stroke: #ffffff !important;
+}
+
+/* 2. Botones globales consistentes (corrige texto blanco sobre fondo blanco en .btn-submit) */
+body:not(.covet-landing-active) .btn-submit,
+body:not(.covet-landing-active) .btn-action-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 46px;
+  padding: 0.78rem 1.2rem;
+  border: none !important;
+  border-radius: 14px !important;
+  background: linear-gradient(135deg, var(--teal-primary, #0D9488), color-mix(in srgb, var(--teal-hover, var(--teal-primary, #0F766E)) 86%, #0f172a)) !important;
+  color: #ffffff !important;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--teal-primary, #0D9488) 46%, transparent);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+
+body:not(.covet-landing-active) .btn-submit:hover:not(:disabled),
+body:not(.covet-landing-active) .btn-action-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--teal-primary, #0D9488) 56%, transparent);
+}
+
+body:not(.covet-landing-active) .btn-submit:disabled,
+body:not(.covet-landing-active) .btn-action-primary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+body:not(.covet-landing-active) .btn-outline-small,
+body:not(.covet-landing-active) .btn-action-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.68rem 1.05rem !important;
+  border-radius: 14px !important;
+  background: var(--bg-card) !important;
+  color: var(--text-main, #0f172a) !important;
+  border: 1.5px solid color-mix(in srgb, var(--teal-primary, #0D9488) 24%, rgba(15, 23, 42, 0.14)) !important;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+body:not(.covet-landing-active) .btn-outline-small:hover,
+body:not(.covet-landing-active) .btn-action-outline:hover {
+  border-color: var(--teal-primary, #0D9488) !important;
+  background: color-mix(in srgb, var(--teal-primary, #0D9488) 7%, var(--bg-card)) !important;
+}
+
+/* 3. Estudio de Marca Interactivo: cabecera y espaciado editorial */
+.vet-studio-panel {
+  margin-bottom: 1.35rem !important;
+  padding: clamp(1.25rem, 3.5vw, 2rem) !important;
+  border-radius: 24px !important;
+}
+
+.vet-studio-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.vet-studio-eyebrow {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.36rem 0.85rem !important;
+  border-radius: 9999px !important;
+  font-size: 0.72rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.05em;
+  background: color-mix(in srgb, var(--teal-primary, #0D9488) 11%, transparent) !important;
+  color: var(--teal-primary, #0D9488) !important;
+  border: 1px solid color-mix(in srgb, var(--teal-primary, #0D9488) 22%, transparent);
+}
+
+.vet-studio-header h2 {
+  margin: 0.7rem 0 0.45rem !important;
+  font-size: clamp(1.45rem, 4.5vw, 1.9rem) !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.vet-studio-header p {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  opacity: 0.8;
+}
+
+/* 4. Tarjetas clínicas, Firma y Candado Ley 21.719 */
+body:not(.covet-landing-active) .panel-card {
+  padding: clamp(1.2rem, 3.2vw, 1.85rem) !important;
+  border-radius: 22px !important;
+}
+
+body:not(.covet-landing-active) .panel-header h2 {
+  font-size: clamp(1.25rem, 4vw, 1.55rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin-bottom: 0.35rem;
+}
+
+body:not(.covet-landing-active) .panel-header p {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  opacity: 0.78;
+}
+
+body:not(.covet-landing-active) .clean-form label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 0.4rem;
+  display: block;
+}
+
+body:not(.covet-landing-active) .clean-form input[type="text"],
+body:not(.covet-landing-active) .clean-form input[type="tel"],
+body:not(.covet-landing-active) .clean-form input[type="email"],
+body:not(.covet-landing-active) .clean-form input[type="datetime-local"],
+body:not(.covet-landing-active) .clean-form select,
+body:not(.covet-landing-active) .clean-form textarea {
+  width: 100%;
+  padding: 0.8rem 0.95rem;
+  border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--teal-primary, #0D9488) 18%, rgba(15, 23, 42, 0.12));
+  background: var(--bg-card-active, #ffffff);
+  font-size: 0.92rem;
+  font-family: var(--font-sans);
+}
+
+/* Candado sin desborde en pantallas angostas y sin cuadros grises debajo */
+.vet-compliance-gate {
+  margin: 0 auto 1.35rem !important;
+  border-radius: 22px !important;
+}
+
+.vet-compliance-gate .badge-tag {
+  white-space: normal !important;
+  line-height: 1.35;
+  max-width: 100%;
+}
+
+/* Ocultar el botón de cerrar del Estudio mientras el portal está en activación */
+#view-vet.vet-compliance-locked #btn-close-vet-branding-panel {
+  display: none !important;
+}
+
+/* Ocultar limpiamente tarjetas bloqueadas en vez de dejarlas grises al fondo */
+#view-vet.vet-compliance-locked #tab-educacion .panel-card:not(:has(#vet-signature-canvas)):not(#vet-branding-config-panel):not(#vet-compliance-gate-banner) {
+  display: none !important;
+}
+
+#view-vet.vet-compliance-locked #tab-educacion .dashboard-grid:not(:has(#vet-signature-canvas)) {
+  display: none !important;
+}
+
+#view-vet.vet-compliance-locked #tab-educacion .dashboard-grid:has(#vet-signature-canvas) {
+  grid-template-columns: 1fr !important;
+}
