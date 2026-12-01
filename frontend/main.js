@@ -918,9 +918,10 @@ function isVetUnlocked() {
 }
 
 function unlockVetSession(authData = null) {
-  if (!authData || !authData.session_token) return;
+  const sessionToken = authData && (authData.session_token || authData.token || authData.access_token);
+  if (!sessionToken) return;
   sessionStorage.setItem('covet_vet_unlocked', 'true');
-  sessionStorage.setItem('covet_vet_token', authData.session_token);
+  sessionStorage.setItem('covet_vet_token', sessionToken);
   sessionStorage.setItem('covet_vet_prof', authData.profesional || '');
   if (!activeVetSlug) {
     activeVetSlug = authData.clinica_slug || 'dra-daniela-alcazar';

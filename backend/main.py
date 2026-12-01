@@ -7398,9 +7398,11 @@ def login_portal_veterinario_google(req: VetGoogleLoginRequest, db: Session = De
         "status": "authenticated",
         "token": token,
         "access_token": token,
+        "session_token": token,
         "clinica_slug": slug,
         "email": google_email,
         "profesional": prof_name,
+        "color_primario": marca.color_primario or "",
         "auth_method": "google",
     }
 
