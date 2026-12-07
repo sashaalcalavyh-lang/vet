@@ -1,3 +1,8 @@
+---
+trigger: always_on
+description: Reglas del sub-agente de comunicaciones y WhatsApp de CoVet para recordatorios, alertas sanitarias y recetas digitales.
+---
+
 # VetCommAgent — Reglas del Sub-Agente de Comunicaciones y WhatsApp
 
 ## Misión

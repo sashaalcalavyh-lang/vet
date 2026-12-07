@@ -1,3 +1,8 @@
+---
+trigger: always_on
+description: Reglas del sub-agente clínico CoVet para integridad del modelo de datos de pacientes, tutores, fichas clínicas y calendario sanitario.
+---
+
 # VetClinicalAgent — Reglas del Sub-Agente Clínico
 
 ## Misión
