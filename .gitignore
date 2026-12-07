@@ -16,8 +16,7 @@ backups_offsite/
 AUDITORIA_COVET.md
 .venv-test/
 
-scripts/node_modules/
-scripts/package*.json
+scripts/
 tmp_demo_video/
 covet_audit_report.txt
 .pytest_cache/
