@@ -1,0 +1,14 @@
+# CoVet — Plataforma Clínica Veterinaria y Triaje IA
+
+> Plataforma SaaS multi-tenant para clínicas veterinarias y médicos veterinarios a domicilio y telemedicina en Chile, diseñada conforme a la Ley N° 21.719 de Protección de Datos Personales.
+
+## Portales Principales
+- [Portal Principal CoVet](https://vet.142.132.233.38.sslip.io/): Acceso para tutores y médicos veterinarios.
+- [Portal Tutor Dra. Daniela Alcázar](https://vet.142.132.233.38.sslip.io/?vet=dra-daniela-alcazar&view=client): Orientación preliminar por síntomas, reserva de hora (Domicilio / Telemedicina) y Carné Clínico 24/7.
+- [Política de Privacidad (Ley N° 21.719)](https://vet.142.132.233.38.sslip.io/privacidad.html): Derechos ARSOP+, retención de datos y uso transparente de IA.
+- [Términos y Condiciones](https://vet.142.132.233.38.sslip.io/terminos.html): Condiciones de servicio, cancelación y reembolsos.
+
+## Capacidades Clínicas
+- Triaje veterinario preliminar por especie (Canino, Felino, Conejo, Cuy, Erizo, Hámster), sin emitir diagnóstico automatizado definitivo.
+- Dictado clínico SOAP con IA para médicos veterinarios y emisión de Receta PDF firmada.
+- Recordatorios preventivos automatizados y respaldo por correo electrónico con baja en 1 clic.

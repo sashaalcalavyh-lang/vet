@@ -4,6 +4,7 @@ import { initCovetLanding } from './covet-landing.js';
 // Monorepo Hetzner VPS + Vercel Edge
 
 import Lenis from 'lenis';
+import 'lenis/dist/lenis.css';
 import {PET_SPECIES_META, getPetSilhouetteSvg, mountPetMascot, setPetMascotSpecies, setPetMascotState, setPetMascotDoctorName, skipHeroMascotIntro, showVetWelcomeSplash, mountCompanionMascot, get3DMascotUrl , getRecolored3DMascotUrl } from './pet-silhouettes.js';
 
 // Lenis — scroll suave optimizado (un solo driver: autoRaf)

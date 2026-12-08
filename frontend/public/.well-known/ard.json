@@ -1,0 +1,26 @@
+{
+  "specVersion": "0.91",
+  "host": {
+    "displayName": "CoVet Chile",
+    "identifier": "vet.142.132.233.38.sslip.io"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:covet.cl:docs:llms",
+      "displayName": "CoVet — Plataforma Clínica Veterinaria",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
+      "url": "https://vet.142.132.233.38.sslip.io/llms.txt",
+      "description": "Guía de recursos de CoVet: triaje veterinario preliminar, reserva a domicilio o telemedicina, carné 24/7 y cumplimiento Ley N° 21.719.",
+      "representativeQueries": [
+        "Agendar consulta veterinaria a domicilio o telemedicina en CoVet",
+        "Consultar políticas de privacidad Ley 21.719, reembolsos y membresía"
+      ],
+      "trustManifest": {
+        "identity": "vet.142.132.233.38.sslip.io",
+        "publisher": "CoVet Chile",
+        "contact": "mailto:privacidad@covet.cl",
+        "lastUpdated": "2026-12-08"
+      }
+    }
+  ]
+}

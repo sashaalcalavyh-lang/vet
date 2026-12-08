@@ -328,8 +328,8 @@ export function initCovetLanding({ apiBase = '' } = {}) {
         <div class="covet-watermark" aria-hidden="true">COVET</div>
 
         <div class="covet-cover-center">
-          <button type="button" class="covet-dir-arrow covet-dir-arrow--left" id="btn-covet-go-tutor" aria-label="Ir a Tutores">
-            <span class="covet-arrow-icon covet-arrow-icon--left">←</span>
+          <button type="button" class="covet-dir-arrow covet-dir-arrow--left" id="btn-covet-go-tutor" aria-label="Tutor — Ir a la vista de tutores">
+            <span class="covet-arrow-icon covet-arrow-icon--left" aria-hidden="true">←</span>
             <span class="covet-arrow-label">Tutor</span>
           </button>
 
@@ -345,18 +345,18 @@ export function initCovetLanding({ apiBase = '' } = {}) {
             </div>
           </div>
 
-          <button type="button" class="covet-dir-arrow covet-dir-arrow--right" id="btn-covet-go-vet" aria-label="Ir a Veterinarios">
+          <button type="button" class="covet-dir-arrow covet-dir-arrow--right" id="btn-covet-go-vet" aria-label="Vet — Ir a la vista de veterinarios">
             <span class="covet-arrow-label">Vet</span>
-            <span class="covet-arrow-icon covet-arrow-icon--right">→</span>
+            <span class="covet-arrow-icon covet-arrow-icon--right" aria-hidden="true">→</span>
           </button>
         </div>
 
         <div class="covet-mobile-arrows">
-          <button type="button" class="covet-dir-arrow covet-dir-arrow--left js-go-tutor" aria-label="Ir a Tutores">
-            <span class="covet-arrow-icon covet-arrow-icon--left">←</span>
+          <button type="button" class="covet-dir-arrow covet-dir-arrow--left js-go-tutor" aria-label="Tutor — Ir a la vista de tutores">
+            <span class="covet-arrow-icon covet-arrow-icon--left" aria-hidden="true">←</span>
             <span class="covet-arrow-label">Tutor</span>
           </button>
-          <button type="button" class="covet-dir-arrow covet-dir-arrow--right js-go-vet" aria-label="Ir a Veterinarios">
+          <button type="button" class="covet-dir-arrow covet-dir-arrow--right js-go-vet" aria-label="Vet — Ir a la vista de veterinarios">
             <span class="covet-arrow-label">Vet</span>
             <span class="covet-arrow-icon covet-arrow-icon--right">→</span>
           </button>
@@ -393,7 +393,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
                   <span style="font-size:0.82rem; color:var(--cv-muted);">Pacientes / mes</span>
                   <span class="covet-flow-badge" id="covet-flow-badge">Hasta 250 / mes</span>
                 </div>
-                <input type="range" id="covet-flow-range" min="1" max="3" step="1" value="2" class="covet-flow-slider" />
+                <input type="range" id="covet-flow-range" min="1" max="3" step="1" value="2" class="covet-flow-slider" aria-label="Volumen mensual de pacientes" />
                 <div class="cv-plans-stack" id="covet-plans-grid"></div>
               </div>
 
@@ -494,10 +494,10 @@ export function initCovetLanding({ apiBase = '' } = {}) {
             <h3 style="margin:0;">🎁 Activa tu prueba gratuita de 14 días</h3>
             <p class="covet-form-hint">Quedará reservada tu configuración (<strong id="vet-lead-summary-label">Plan Pro White-Label</strong>). Te enviaremos el enlace de activación y suscripción automática (tarjeta / Mercado Pago).</p>
             <div class="covet-form-grid">
-              <input type="text" id="vet-lead-name" placeholder="Tu nombre o nombre de clínica *" required />
-              <input type="email" id="vet-lead-email" placeholder="Correo electrónico *" required />
-              <input type="tel" id="vet-lead-phone" placeholder="WhatsApp (+569...) *" required />
-              <input type="text" id="vet-lead-city" placeholder="Comuna / Región (opcional)" />
+              <input type="text" id="vet-lead-name" aria-label="Tu nombre o nombre de clínica" placeholder="Tu nombre o nombre de clínica *" required />
+              <input type="email" id="vet-lead-email" aria-label="Correo electrónico profesional" placeholder="Correo electrónico *" required />
+              <input type="tel" id="vet-lead-phone" aria-label="WhatsApp profesional" placeholder="WhatsApp (+569...) *" required />
+              <input type="text" id="vet-lead-city" aria-label="Comuna o Región opcional" placeholder="Comuna / Región (opcional)" />
             </div>
             <div class="covet-form-actions">
               <button type="submit" class="covet-btn-primary" id="btn-submit-vet-lead">Solicitar activación de 14 días</button>
@@ -575,10 +575,10 @@ export function initCovetLanding({ apiBase = '' } = {}) {
             </div>
             <form class="covet-lead-form" id="form-tutor-waitlist" style="margin-top:0.5rem; padding-top:0; border-top:none;">
               <div class="covet-form-grid">
-                <input type="text" id="tutor-lead-name" placeholder="Tu nombre *" required />
-                <input type="tel" id="tutor-lead-phone" placeholder="Tu WhatsApp (+569...) *" required />
-                <input type="email" id="tutor-lead-email" placeholder="Tu correo electrónico *" required />
-                <input type="text" id="tutor-lead-city" placeholder="Comuna / Región *" required />
+                <input type="text" id="tutor-lead-name" aria-label="Tu nombre" placeholder="Tu nombre *" required />
+                <input type="tel" id="tutor-lead-phone" aria-label="Tu WhatsApp" placeholder="Tu WhatsApp (+569...) *" required />
+                <input type="email" id="tutor-lead-email" aria-label="Tu correo electrónico" placeholder="Tu correo electrónico *" required />
+                <input type="text" id="tutor-lead-city" aria-label="Tu comuna o región" placeholder="Comuna / Región *" required />
               </div>
               <div class="covet-form-actions">
                 <button type="submit" class="covet-btn-primary" id="btn-submit-tutor-lead">

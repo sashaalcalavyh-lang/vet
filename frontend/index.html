@@ -19,7 +19,7 @@
     href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="https://unpkg.com/lenis@1.3.29/dist/lenis.css">
+  <link rel="ard" href="/.well-known/ard.json">
   <style id="critical-boot-css">
     .hidden { display: none !important; }
     html, body { margin: 0; padding: 0; background: #f8fafc; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; }
@@ -68,7 +68,7 @@
     <div class="boot-title" id="boot-splash-title">Preparando tu portal clínico...</div>
     <div class="boot-sub">Atención veterinaria protegida · Ley N° 21.719</div>
   </div>
-  <div class="app-wrapper" id="main-content">
+  <main class="app-wrapper" id="main-content">
     <!-- Barra Superior de Control: Acceso Discreto Médico + Selector de Tema -->
     <header class="top-control-bar">
       <div class="top-bar-left">
@@ -158,6 +158,7 @@
                 <span class="client-action-cue">🐾 También puedes escribir si gustas</span>
                 <div class="client-input-bar">
                   <input type="text" id="client-intent-input" class="client-input-field"
+                    aria-label="Describe los síntomas de tu mascota o el servicio que necesitas"
                     placeholder="Ej: Mi perro está vomitando, necesito consulta...">
                   <button class="btn-client-send" id="btn-client-send" title="Evaluar síntomas o agendar" aria-label="Evaluar síntomas o agendar">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -607,7 +608,7 @@
       </div>
     <!-- BLOQUE C: WIDGET FLOTANTE PERSISTENTE DE MEMBRESÍA (PC Y MÓVIL) -->
       <div class="floating-membership-widget" id="floating-membership-widget">
-        <button type="button" class="floating-membership-btn" id="btn-floating-subscribe-modal" aria-label="Ver Membresía Cuidado Continuo">
+        <button type="button" class="floating-membership-btn" id="btn-floating-subscribe-modal">
           <span class="floating-mem-icon" aria-hidden="true">🛡️</span>
           <span class="floating-mem-copy">
             <strong>Membresía $8.990/mes</strong>
@@ -770,6 +771,7 @@
                   <summary>⌨️ ¿Prefieres escribir en vez de hablar? Abrir dictado por texto</summary>
                   <div class="text-dictation-body">
                     <textarea id="input-text-dictation" rows="3" class="glass-textarea"
+                      aria-label="Detalle clínico de la consulta por texto"
                       placeholder="Escribe o pega el detalle de la consulta (soporta 1 o varias mascotas en la misma visita)..."></textarea>
                     <div class="text-dictation-actions">
                       <button type="button" class="btn-outline-small" id="btn-demo-multipatient-text">
@@ -1000,36 +1002,43 @@
                     <div class="soap-field-group">
                       <div class="soap-tag s-tag">S • Subjetivo / Anamnesis</div>
                       <textarea id="review-anamnesis" rows="3" class="glass-textarea auto-resize"
+                        aria-label="Subjetivo y anamnesis"
                         placeholder="Motivo de consulta y síntomas..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag o-tag">O • Objetivo / Examen Físico</div>
                       <textarea id="review-examen-fisico" rows="3" class="glass-textarea auto-resize"
+                        aria-label="Objetivo y examen físico"
                         placeholder="Temperatura, constantes vitales (FC, FR), mucosas..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag a-tag">A • Análisis / Diagnóstico</div>
                       <textarea id="review-diagnostico" rows="2" class="glass-textarea auto-resize"
+                        aria-label="Análisis y diagnóstico presuntivo"
                         placeholder="Diagnóstico presuntivo..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag p-tag">P • Plan Terapéutico & Receta</div>
                       <textarea id="review-plan-terapeutico" rows="4" class="glass-textarea auto-resize"
+                        aria-label="Plan terapéutico y receta médica"
                         placeholder="Tratamiento aplicado y receta médica..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag next-tag">📅 Próximos Pasos & Control</div>
                       <textarea id="review-proximos-pasos" rows="2" class="glass-textarea auto-resize"
+                        aria-label="Próximos pasos y control"
                         placeholder="Fecha de control o vacunas..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag next-tag" style="background: rgba(59, 130, 246, 0.14); color: #2563eb;">🧪 Orden de Exámenes (Opcional — va en PDF y Correo)</div>
                       <textarea id="review-orden-examenes" rows="2" class="glass-textarea auto-resize"
+                        aria-label="Orden de exámenes opcional"
                         placeholder="Ej: Hemograma completo, perfil bioquímico renal/hepático, ecografía abdominal..."></textarea>
                     </div>
                     <div class="soap-field-group">
                       <div class="soap-tag next-tag" style="background: rgba(168, 85, 247, 0.14); color: #7e22ce;">📜 Certificado / Recomendaciones (Opcional — va en PDF y Correo)</div>
                       <textarea id="review-certificado-recomendaciones" rows="2" class="glass-textarea auto-resize"
+                        aria-label="Certificado o recomendaciones opcionales"
                         placeholder="Ej: Reposo por 48h, dieta blanda, certificado de atención médica al día..."></textarea>
                     </div>
                     <div class="soap-field-group">
@@ -1037,6 +1046,7 @@
                         style="background: rgba(13, 148, 136, 0.16); color: var(--teal-primary, #0D9488);">💬 Resumen
                         Amigable para el Tutor (En Lenguaje Sencillo sin Tecnicismos)</div>
                       <textarea id="review-resumen-amigable" rows="2" class="glass-textarea auto-resize"
+                        aria-label="Resumen amigable para el tutor"
                         placeholder="Explicación cálida y en palabras sencillas para el dueño sobre el estado y cuidados de su mascota..."></textarea>
                     </div>
                   </div>
@@ -1217,6 +1227,7 @@
 
               <div style="margin-bottom: 0.75rem;">
                 <input type="search" id="appointments-search-input" class="form-control"
+                  aria-label="Buscar citas por ID, mascota, tutor o motivo"
                   placeholder="🔍 Buscar por Cita ID (ej: #16 o 16), mascota, tutor o motivo..."
                   style="width:100%; font-size:0.86rem;" />
               </div>
@@ -1281,9 +1292,9 @@
                       <span><strong>Bloque Mañana</strong></span>
                     </label>
                     <div class="vet-flex-times">
-                      <input type="time" id="cfg-flex-manana-ini" value="10:00" class="glass-input">
+                      <input type="time" id="cfg-flex-manana-ini" value="10:00" class="glass-input" aria-label="Hora inicio bloque mañana">
                       <span>a</span>
-                      <input type="time" id="cfg-flex-manana-fin" value="13:00" class="glass-input">
+                      <input type="time" id="cfg-flex-manana-fin" value="13:00" class="glass-input" aria-label="Hora fin bloque mañana">
                     </div>
                   </div>
                   <div class="vet-flex-row">
@@ -1292,9 +1303,9 @@
                       <span><strong>Bloque Tarde</strong></span>
                     </label>
                     <div class="vet-flex-times">
-                      <input type="time" id="cfg-flex-tarde-ini" value="15:00" class="glass-input">
+                      <input type="time" id="cfg-flex-tarde-ini" value="15:00" class="glass-input" aria-label="Hora inicio bloque tarde">
                       <span>a</span>
-                      <input type="time" id="cfg-flex-tarde-fin" value="19:00" class="glass-input">
+                      <input type="time" id="cfg-flex-tarde-fin" value="19:00" class="glass-input" aria-label="Hora fin bloque tarde">
                     </div>
                   </div>
                 </div>
@@ -1534,7 +1545,7 @@
                         <span class="vet-studio-box-seal">📦 PORTAL EMPACADO Y GUARDADO EN BD</span>
                         <h3 id="vet-studio-box-title">¡Tu clínica está lista!</h3>
                         <div class="vet-studio-box-qr-wrap">
-                          <img id="vet-studio-box-qr" class="vet-studio-box-qr" alt="Código QR de tu portal" />
+                          <img id="vet-studio-box-qr" class="vet-studio-box-qr" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Código QR de tu portal" />
                         </div>
                         <div class="vet-studio-box-url-row">
                           <code id="vet-studio-box-url">?vet=tu-clinica</code>
@@ -1636,7 +1647,7 @@
                   </div>
                   <div id="vet-saved-sig-preview-wrap" class="hidden" style="margin-top:0.5rem; font-size:0.82rem; color:var(--text-dim);">
                     <span>Firma guardada actual:</span>
-                    <img id="vet-saved-sig-preview" src="" alt="Firma actual" style="max-height:42px; vertical-align:middle; background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #e2e8f0; margin-left:6px;">
+                    <img id="vet-saved-sig-preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Firma actual" style="max-height:42px; vertical-align:middle; background:#fff; padding:2px 6px; border-radius:4px; border:1px solid #e2e8f0; margin-left:6px;">
                   </div>
                 </div>
                 <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
@@ -1653,7 +1664,7 @@
                 <p>Muéstralo al tutor en consulta presencial para que envíe "Hola" y reciba su Receta PDF y recordatorios automáticos a $0.</p>
               </div>
               <div style="text-align:center; padding:0.5rem 0;">
-                <img id="vet-qr-img" src="" alt="Código QR WhatsApp Doctora"
+                <img id="vet-qr-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Código QR WhatsApp Doctora"
                   style="width:200px; height:200px; border-radius:14px; border:2px solid color-mix(in srgb, var(--teal-primary, #0D9488) 28%, transparent); background:#ffffff; padding:6px;">
                 <div style="margin-top:0.75rem; display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
                   <a id="btn-download-vet-qr" href="#" download="QR_Consulta_CoVet.png" class="btn-action-primary" style="text-decoration:none; padding:0.5rem 0.9rem; font-size:0.86rem;">
@@ -1720,7 +1731,7 @@
 
               <div id="edu-filter-bar" style="margin-top:1.1rem; padding-top:0.9rem; border-top:1px solid var(--glass-border, rgba(148,163,184,0.25));">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
-                  <div class="edu-toolbar-top"><input type="search" id="edu-search-input" class="edu-search-input" placeholder="🔎 Buscar por título, código (ej. C1) o palabra clave..." autocomplete="off"><span id="edu-cards-stats" class="edu-cards-stats">Cargando biblioteca...</span></div>
+                  <div class="edu-toolbar-top"><input type="search" id="edu-search-input" class="edu-search-input" aria-label="Buscar láminas educativas por título, código o palabra clave" placeholder="🔎 Buscar por título, código (ej. C1) o palabra clave..." autocomplete="off"><span id="edu-cards-stats" class="edu-cards-stats">Cargando biblioteca...</span></div>
                   <button type="button" id="btn-approve-visible-edu" class="btn-outline-small hidden vet-admin-hidden-el" data-hidden-label="Botón: Aprobar esta vista (Láminas)"
                     style="padding:0.35rem 0.7rem; background:rgba(16,185,129,0.12); color:#059669; border-color:rgba(16,185,129,0.4); font-weight:700;">
                     ✅ Aprobar esta vista
@@ -2161,15 +2172,15 @@
           <div class="branding-form-grid" style="margin-top: 0.75rem;">
             <div class="brand-form-group">
               <label for="brand-input-clinic-pin-coords">📍 Pin Clínica o Punto de Retiro (Opcional)</label>
-              <input type="text" id="brand-input-clinic-pin-name" class="clinical-input" placeholder="Nombre lugar (ej: Consulta Providencia)" style="margin-bottom:0.35rem;" />
-              <input type="text" id="brand-input-clinic-pin-addr" class="clinical-input" placeholder="Dirección referencial" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-clinic-pin-name" class="clinical-input" aria-label="Nombre de la clínica o punto de retiro" placeholder="Nombre lugar (ej: Consulta Providencia)" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-clinic-pin-addr" class="clinical-input" aria-label="Dirección referencial de la clínica" placeholder="Dirección referencial" style="margin-bottom:0.35rem;" />
               <input type="text" id="brand-input-clinic-pin-coords" class="clinical-input" placeholder="-33.4263, -70.6174 o link Google Maps" />
               <small class="brand-field-hint">Si un tutor pregunta "¿dónde quedan?" por WhatsApp, el bot enviará este mapa.</small>
             </div>
             <div class="brand-form-group">
               <label for="brand-input-emerg-pin-coords">🚨 Pin Centro Urgencias 24h Aliado (Opcional)</label>
-              <input type="text" id="brand-input-emerg-pin-name" class="clinical-input" placeholder="Nombre clínica 24h (ej: Urgencia Vet Santiago)" style="margin-bottom:0.35rem;" />
-              <input type="text" id="brand-input-emerg-pin-addr" class="clinical-input" placeholder="Dirección centro 24h" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-emerg-pin-name" class="clinical-input" aria-label="Nombre del centro de urgencias 24h aliado" placeholder="Nombre clínica 24h (ej: Urgencia Vet Santiago)" style="margin-bottom:0.35rem;" />
+              <input type="text" id="brand-input-emerg-pin-addr" class="clinical-input" aria-label="Dirección del centro de urgencias 24h" placeholder="Dirección centro 24h" style="margin-bottom:0.35rem;" />
               <input type="text" id="brand-input-emerg-pin-coords" class="clinical-input" placeholder="-33.4400, -70.6500 o link Google Maps" />
               <small class="brand-field-hint">Si el triaje IA detecta urgencia roja grave, envía este mapa automáticamente.</small>
             </div>
@@ -2179,7 +2190,7 @@
           <div class="branding-form-grid" style="margin-top: 0.75rem;">
             <div class="brand-form-group">
               <label for="brand-input-vet-email">🔐 Email Acceso Portal Veterinario</label>
-              <input type="email" id="brand-input-vet-email" class="clinical-input" placeholder="doctora@clinica.cl" />
+              <input type="email" id="brand-input-vet-email" class="clinical-input" placeholder="doctora@clinica.cl" autocomplete="username" />
               <small class="brand-field-hint">Correo único autorizado para iniciar sesión en ?view=vet de esta clínica.</small>
             </div>
             <div class="brand-form-group">
@@ -2457,7 +2468,7 @@
               <form id="form-vet-forgot-request" class="daniela-login-form" onsubmit="return false;">
                 <div class="daniela-login-field">
                   <label for="input-vet-forgot-email">Email *</label>
-                  <input type="email" id="input-vet-forgot-email" class="clinical-input" placeholder="correo@clinica.cl" required>
+                  <input type="email" id="input-vet-forgot-email" class="clinical-input" placeholder="correo@clinica.cl" autocomplete="email" required>
                 </div>
                 <div class="pin-error-text hidden" id="vet-forgot-error"></div>
                 <button type="submit" class="btn-pin-submit btn-daniela-login-submit" id="btn-vet-forgot-send">
@@ -2472,14 +2483,15 @@
                 Ingresa el código de 6 dígitos que enviamos a tu Email y WhatsApp y define tu nueva contraseña.
               </p>
               <form id="form-vet-reset-confirm" class="daniela-login-form" onsubmit="return false;">
+                <input type="text" id="vet-reset-hidden-username" autocomplete="username" aria-label="Usuario de clínica" class="hidden" aria-hidden="true" tabindex="-1">
                 <div class="daniela-login-field">
                   <label for="input-vet-reset-code">Código de 6 dígitos *</label>
-                  <input type="text" id="input-vet-reset-code" class="clinical-input font-mono tutor-otp-code-input" inputmode="numeric" maxlength="6" placeholder="000000" required>
+                  <input type="text" id="input-vet-reset-code" class="clinical-input font-mono tutor-otp-code-input" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
                 </div>
                 <div class="daniela-login-field">
                   <label for="input-vet-reset-password">Nueva contraseña (mín. 6 caracteres) *</label>
                   <div class="password-field-wrap">
-                    <input type="password" id="input-vet-reset-password" class="clinical-input font-mono" placeholder="Nueva contraseña" minlength="6" required>
+                    <input type="password" id="input-vet-reset-password" class="clinical-input font-mono" placeholder="Nueva contraseña" minlength="6" autocomplete="new-password" required>
                     <button type="button" class="btn-toggle-pw-eye" data-target="input-vet-reset-password" aria-label="Mostrar u ocultar contraseña" title="Mostrar / ocultar">👁️</button>
                   </div>
                 </div>
@@ -2504,6 +2516,7 @@
           <p>Ingresa tu llave administrativa (<code>X-Admin-Key</code>) para operar marcas blancas, respaldos AES-256 y métricas.</p>
         </div>
         <form id="form-admin-auth" class="daniela-login-form" onsubmit="return false;">
+          <input type="text" id="admin-hidden-username" value="superadmin" autocomplete="username" aria-label="Usuario administrador" class="hidden" aria-hidden="true" tabindex="-1">
           <div class="daniela-login-field">
             <label for="input-admin-key">Admin Key *</label>
             <div class="password-field-wrap">
@@ -2926,7 +2939,7 @@
           <form id="form-client-support" style="display: flex; flex-direction: column; gap: 0.65rem;">
             <label for="support-question-input" style="font-size: 0.84rem; font-weight: 700;">¿En qué te ayudamos?</label>
             <input type="text" id="support-question-input" class="clinical-input" required placeholder="Ej: ¿Cuál es la política de reembolso o cancelación?">
-            <input type="tel" id="support-phone-input" class="clinical-input" placeholder="WhatsApp opcional (+569...) para ver tu cita real">
+            <input type="tel" id="support-phone-input" class="clinical-input" aria-label="WhatsApp opcional para consultar tu cita real" placeholder="WhatsApp opcional (+569...) para ver tu cita real">
             <button type="submit" class="btn-action-primary" id="btn-submit-support-ask">Enviar consulta de soporte</button>
             <p style="font-size:0.78rem; color:var(--text-dim); margin-top:0.4rem;">
               Tu consulta llega al <strong>email de privacidad</strong> de la clínica y se responde por WhatsApp o correo.
@@ -2946,7 +2959,7 @@
         <button type="button" class="footer-link-btn" id="btn-footer-support-help">💬 Soporte, Bajas y Reembolsos</button>
       </div>
     </footer>
-  </div>
+  </main>
 
 
   <!-- Toast Container -->
