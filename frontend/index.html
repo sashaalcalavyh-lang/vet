@@ -79,8 +79,8 @@
       </div>
 
       <div class="top-bar-right">
-        <button type="button" class="theme-toggle-btn theme-toggle-pill" id="btn-theme-toggle" title="Alternar Modo Claro / Oscuro" aria-label="Alternar Modo Claro / Oscuro">
-            <span class="theme-icon" id="theme-toggle-icon">🌙</span>
+        <button type="button" class="theme-toggle-btn theme-toggle-pill" id="btn-theme-toggle" title="Alternar Modo Claro / Oscuro">
+            <span class="theme-icon" id="theme-toggle-icon" aria-hidden="true">🌙</span>
             <span class="theme-toggle-label" id="theme-toggle-label">Modo oscuro</span>
           </button>
       </div>
@@ -155,7 +155,7 @@
               </div>
 
               <div class="client-action-card client-action-text" id="client-action-text">
-                <span class="client-action-cue">🐾 También puedes escribir si gustas</span>
+                <label for="client-intent-input" class="client-action-cue">🐾 También puedes escribir si gustas</label>
                 <div class="client-input-bar">
                   <input type="text" id="client-intent-input" class="client-input-field"
                     aria-label="Describe los síntomas de tu mascota o el servicio que necesitas"
@@ -2413,7 +2413,7 @@
         <div class="modal-pin-header">
           <div class="daniela-login-lock-badge">🔒 ACCESO INTERNO CERRADO</div>
           <span class="pin-shield-icon">🩺</span>
-          <h3 id="vet-portal-login-title">Portal clínico para medic@s</h3>
+          <h1 id="vet-portal-login-title">Portal clínico para medic@s</h1>
           <p>Autenticación médica restringida. Ingresa tus credenciales clínicas para acceder al dictado SOAP con IA,
             agenda e historial.</p>
         </div>

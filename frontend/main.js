@@ -4919,6 +4919,9 @@ async function initWhiteLabelBranding() {
     if (effectiveSecondary) {
       document.documentElement.style.setProperty('--teal-hover', effectiveSecondary);
       document.documentElement.style.setProperty('--daniela-magenta-dark', effectiveSecondary);
+      document.documentElement.style.setProperty('--daniela-magenta-hover', effectiveSecondary);
+    } else if (effectivePrimary) {
+      document.documentElement.style.setProperty('--daniela-magenta-hover', effectivePrimary);
     }
 
     const cleanDoctorName = data.nombre_fantasia
