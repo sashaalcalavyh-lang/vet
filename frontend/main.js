@@ -3975,7 +3975,7 @@ async function loadFichesHistory() {
       });
     });
   } catch (err) {
-    fichesHistoryList.innerHTML = `<div class="empty-state"><p>Error cargando fichas: ${err.message}</p></div>`;
+    fichesHistoryList.innerHTML = `<div class="empty-state"><p>Error cargando fichas: ${escapeHtml(String(err?.message || err || ""))}</p></div>`;
   }
 }
 
@@ -4559,7 +4559,7 @@ async function loadAdminBrandingList() {
     });
   } catch (err) {
     console.warn('Error cargando lista de marcas:', err);
-    brandingChipsList.innerHTML = `<span class="branding-chip-placeholder">No fue posible cargar marcas (${err.message})</span>`;
+    brandingChipsList.innerHTML = `<span class="branding-chip-placeholder">No fue posible cargar marcas (${escapeHtml(String(err?.message || err || ""))})</span>`;
   }
 }
 
@@ -5071,7 +5071,7 @@ function updateCarnetLiveCard() {
   if (avatarEl) {
     const url3d = species3DKey ? get3DMascotUrl(species3DKey) : null;
     if (url3d) {
-      avatarEl.innerHTML = `<img src="${url3d}" alt="${species}" class="carnet-avatar-3d" draggable="false" />`;
+      avatarEl.innerHTML = `<img src="${escapeHtml(String(url3d))}" alt="${escapeHtml(String(species ?? ""))}" class="carnet-avatar-3d" draggable="false" />`;
     } else {
       avatarEl.textContent = emojiMap[spLower] || '🐾';
     }
@@ -6463,7 +6463,7 @@ function renderEduCardsGallery(cards) {
   cachedEduCards = Array.isArray(cards) ? cards : [];
   if (blockCardSelect) {
     blockCardSelect.innerHTML = `<option value="">🚫 Todas las láminas generales</option>` +
-      cachedEduCards.map(c => `<option value="${c.id}">${c.aprobada ? '✅' : '⏳'} ${escapeHtml(c.especie || 'General')} · ${escapeHtml(c.titulo)}</option>`).join('');
+      cachedEduCards.map(c => `<option value="${escapeHtml(String(c.id ?? ""))}">${c.aprobada ? '✅' : '⏳'} ${escapeHtml(c.especie || 'General')} · ${escapeHtml(c.titulo)}</option>`).join('');
   }
   const approvedTotal = cachedEduCards.filter(c => c.aprobada).length;
   if (!eduCardsGallery) return;
