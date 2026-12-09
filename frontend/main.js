@@ -691,6 +691,8 @@ let realtimeSyncStarted = false;
 let currentTaskId = null;
 let activeTriageData = null;
 let activeTriageCitaId = null;
+let activeTriageConfirmSig = null;
+let activeTriageConfirmExp = null;
 let holdTimerInterval = null;
 let holdSecondsLeft = 15 * 60; // 15 minutos
 
@@ -2016,6 +2018,8 @@ triageExecutionForm.addEventListener('submit', async (e) => {
 
     const result = await res.json();
     activeTriageCitaId = result.cita_id;
+    activeTriageConfirmSig = result.confirm_sig || null;
+    activeTriageConfirmExp = result.confirm_exp || null;
 
     // Mostrar Pantalla de Bloqueo Temporal (HOLD_15_MIN)
     renderHoldStage(result, payload);
@@ -2121,7 +2125,11 @@ btnCovetConfirm.addEventListener('click', async () => {
   btnConfirmPayText.textContent = 'Confirmando reserva...';
 
   try {
-    const res = await fetch(`${API_BASE}/api/v1/covet/citas/${activeTriageCitaId}/confirm-payment`, {
+    const confirmQs = new URLSearchParams();
+    if (activeTriageConfirmSig) confirmQs.set('sig', activeTriageConfirmSig);
+    if (activeTriageConfirmExp) confirmQs.set('exp', String(activeTriageConfirmExp));
+    const confirmQuery = confirmQs.toString() ? `?${confirmQs.toString()}` : '';
+    const res = await fetch(`${API_BASE}/api/v1/covet/citas/${activeTriageCitaId}/confirm-payment${confirmQuery}`, {
       method: 'POST'
     });
 

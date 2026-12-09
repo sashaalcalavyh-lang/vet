@@ -5006,6 +5006,10 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         tutor_email=tutor.email,
     )
 
+    confirm_exp = int(time.time()) + 1800
+    signed_slug = (db_cita.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    confirm_sig = _sign_resource_token("cita_confirm", str(db_cita.id), signed_slug, confirm_exp)
+
     return {
         "cita_id": db_cita.id,
         "estado_reserva": db_cita.estado_reserva,
@@ -5013,23 +5017,63 @@ def triage_execute(req: TriageExecuteRequest, db: Session = Depends(get_db)):
         "monto_clp": monto_clp,
         "payment_link": payment_link,
         "payment_source": payment_source,
+        "confirm_sig": confirm_sig,
+        "confirm_exp": confirm_exp,
         "paciente_reconocido": paciente_reconocido,
         "historial_clinico_previo": historial_clinico_previo
     }
 
 
 @app.post("/api/v1/covet/citas/{cita_id}/confirm-payment")
-def confirmar_pago_reserva_cita(cita_id: int, db: Session = Depends(get_db)):
+def confirmar_pago_reserva_cita(
+    cita_id: int,
+    sig: Optional[str] = Query(default=None),
+    exp: Optional[int] = Query(default=None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_admin_key: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
     """
     Endpoint 3: Confirmación de Pago y Desbloqueo de Protocolo:
-    - Marca cita en CitaDB como CONFIRMED y pagado = True.
-    - Obtiene el protocolo completo de FIRST_AID_PROTOCOLS.
-    - Dispara POST asíncrono con httpx a N8N_WEBHOOK_URL (event_type=TRIAGE_CONFIRMED) con tolerancia a fallos.
-    - Retorna first_aid_guide desbloqueada y alerta_veterinario_enviada.
+    - Requiere firma temporal HMAC emitida en triage-execute o sesión clínica/admin válida.
+    - Bloquea la fila con FOR UPDATE, valida expiración del hold y evita doble despacho a n8n.
     """
-    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
+    is_admin = _is_valid_admin_key(x_admin_key)
+    raw_token = credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None
+    vet_sess = decode_vet_session_token(raw_token) if raw_token else None
+
+    if not is_admin and not vet_sess and (not sig or not exp):
+        raise HTTPException(status_code=403, detail="Firma de confirmación requerida o inválida.")
+
+    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).with_for_update().first()
     if not cita:
         raise HTTPException(status_code=404, detail="Cita no encontrada")
+
+    cita_slug = (cita.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    sig_ok = _verify_resource_sig("cita_confirm", str(cita.id), cita_slug, sig, exp)
+    vet_ok = bool(vet_sess and (vet_sess.get("role") == "superadmin" or vet_sess.get("slug") == cita_slug))
+    if not (is_admin or vet_ok or sig_ok):
+        raise HTTPException(status_code=403, detail="Firma de confirmación inválida o expirada.")
+
+    protocolo_key = cita.protocolo_id or "PREVENTIVO_RUTINA"
+    first_aid_guide = FIRST_AID_PROTOCOLS.get(protocolo_key, FIRST_AID_PROTOCOLS["PREVENTIVO_RUTINA"])
+
+    if cita.pagado or cita.estado_reserva == "CONFIRMED":
+        return {
+            "status": "success",
+            "cita_id": cita.id,
+            "estado_reserva": "CONFIRMED",
+            "pagado": True,
+            "first_aid_guide": first_aid_guide,
+            "alerta_veterinario_enviada": False,
+            "mensaje": "Esta reserva ya estaba confirmada previamente.",
+        }
+
+    ahora_utc = datetime.datetime.utcnow()
+    if cita.hold_expires_at and cita.hold_expires_at.replace(tzinfo=None) < ahora_utc:
+        cita.estado_reserva = "EXPIRED"
+        db.commit()
+        raise HTTPException(status_code=409, detail="La reserva temporal de 15 minutos expiró. Genera una nueva reserva.")
 
     cita.estado_reserva = "CONFIRMED"
     cita.confirmada = True
@@ -5180,26 +5224,30 @@ def ejecutar_triaje_autonomo_legacy(req: TriageRequest, db: Session = Depends(ge
 def confirmar_pago_cita_legacy(
     cita_id: int,
     req: PaymentConfirmRequest,
-    db: Session = Depends(get_db)
+    session: Dict[str, Any] = Depends(require_vet_session),
+    db: Session = Depends(get_db),
 ):
     """
-    Ruta legacy de confirmación de pago para compatibilidad.
+    Ruta legacy de confirmación de pago restringida a sesión clínica autenticada.
+    Preserva el monto calculado en servidor y aplica aislamiento por clinica_slug.
     """
-    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).first()
+    cita = db.query(CitaDB).filter(CitaDB.id == cita_id).with_for_update().first()
     if not cita:
         raise HTTPException(status_code=404, detail="Cita no encontrada")
 
-    cita.estado_cita = "CONFIRMED"
-    cita.estado_reserva = "CONFIRMED"
-    cita.confirmada = True
-    cita.pagado = True
-    cita.pago_estado = "SIMULATED_PAID" if req.metodo_pago == "DEMO_SIMULATION" else "PAID_GATEWAY"
-    cita.pago_metodo = req.metodo_pago
-    if req.monto:
-        cita.monto_pago = req.monto
-        cita.monto_clp = int(req.monto)
-    db.commit()
-    db.refresh(cita)
+    cita_slug = (cita.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    if session.get("role") != "superadmin" and session.get("slug") != cita_slug:
+        raise HTTPException(status_code=403, detail="No autorizado para modificar citas de otra clínica.")
+
+    if not cita.pagado:
+        cita.estado_cita = "CONFIRMED"
+        cita.estado_reserva = "CONFIRMED"
+        cita.confirmada = True
+        cita.pagado = True
+        cita.pago_estado = "SIMULATED_PAID" if req.metodo_pago == "DEMO_SIMULATION" else "PAID_GATEWAY"
+        cita.pago_metodo = req.metodo_pago
+        db.commit()
+        db.refresh(cita)
 
     paciente = db.query(PacienteDB).filter(PacienteDB.id == cita.paciente_id).first()
     tutor = db.query(TutorDB).filter(TutorDB.id == paciente.tutor_id).first() if paciente else None
@@ -7656,8 +7704,32 @@ def vet_reset_password_confirm(req: VetResetPasswordRequest, db: Session = Depen
     return {"ok": True, "message": "Contraseña actualizada correctamente. Ya puedes iniciar sesión."}
 
 
+_VET_LOGIN_RATE_LOCK = threading.Lock()
+_VET_LOGIN_ATTEMPTS: Dict[str, List[float]] = {}
+_VET_LOGIN_MAX_ATTEMPTS = 10
+_VET_LOGIN_WINDOW_SEC = 900
+
+
+def _enforce_vet_login_rate_limit(request: Request, slug: str) -> None:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    client_ip = fwd or (request.client.host if request.client else "unknown")
+    key = f"{client_ip}:{slug}"
+    now = time.time()
+    cutoff = now - _VET_LOGIN_WINDOW_SEC
+    with _VET_LOGIN_RATE_LOCK:
+        recent = [ts for ts in _VET_LOGIN_ATTEMPTS.get(key, []) if ts > cutoff]
+        if len(recent) >= _VET_LOGIN_MAX_ATTEMPTS:
+            _VET_LOGIN_ATTEMPTS[key] = recent
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos de inicio de sesión. Espera unos minutos antes de reintentar.",
+            )
+        recent.append(now)
+        _VET_LOGIN_ATTEMPTS[key] = recent
+
+
 @app.post("/api/v1/covet/vet/login")
-def login_portal_veterinario(req: VetPortalLoginRequest, db: Session = Depends(get_db)):
+def login_portal_veterinario(req: VetPortalLoginRequest, request: Request, db: Session = Depends(get_db)):
     """
     Autenticación exclusiva para el Portal Clínico por clínica (PBKDF2-HMAC-SHA256 + sesión HMAC firmada).
     Sin contraseñas fijas en el código fuente.
@@ -7665,6 +7737,7 @@ def login_portal_veterinario(req: VetPortalLoginRequest, db: Session = Depends(g
     clean_email = req.email.strip().lower()
     clean_pass = req.password.strip()
     slug = (req.clinica_slug or "dra-daniela-alcazar").strip().lower()
+    _enforce_vet_login_rate_limit(request, slug)
 
     marca = db.query(ClinicaMarcaDB).filter(ClinicaMarcaDB.slug == slug).first()
     if not marca or marca.activo is False:
