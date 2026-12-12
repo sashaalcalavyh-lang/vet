@@ -11,8 +11,8 @@
       "resumen": "Un bloqueo temporal (HOLD_15_MIN) expira automáticamente a los 15 minutos sin cargos si no confirmas el pago. Para citas ya confirmadas, puedes solicitar reprogramación o cancelación escribiendo al WhatsApp de la clínica o desde el portal."
     },
     "membresia": {
-      "titulo": "Membresía Cuidado Continuo ($8.990 CLP/mes)",
-      "resumen": "Plan mensual con renovación automática de $8.990 CLP/mes (IVA incluido). Incluye vacunas anuales (Óctuple/Triple + Antirrábica), 1 visita a domicilio preventiva gratis al año, 20% de descuento en consultas extra/urgencias y Carné Digital 24/7. Sin permanencia mínima: puedes cancelar en 1 clic desde tu Carné 24/7 en cualquier momento antes del siguiente cobro."
+      "titulo": "Carné Digital 24/7 y Planes Preventivos",
+      "resumen": "El acceso a tu Carné Digital 24/7, recetas PDF y recordatorios clínicos se habilita a través de tu veterinario o clínica tratante sin cobros ocultos. Los planes preventivos o membresías con vacunas y controles son opcionales y sus valores, coberturas y condiciones los define directamente cada clínica adherida."
     },
     "privacidad_ley21719": {
       "titulo": "Privacidad, Retención y Derechos ARSOP+ (Ley N° 21.719)",
@@ -24,7 +24,7 @@
     },
     "contacto_copyright": {
       "titulo": "Contacto y Propiedad Intelectual",
-      "resumen": "El responsable del tratamiento clínico es el profesional o clínica indicada en el portal (?vet=slug). Para consultas administrativas, derechos ARSOP+ o reclamos de derechos de autor/copyright sobre contenidos de la plataforma, escribe a privacidad@covet.cl."
+      "resumen": "El responsable del tratamiento clínico es el profesional o clínica indicada en el portal (?vet=slug). Para consultas administrativas, derechos ARSOP+ o reclamos de derechos de autor/copyright sobre contenidos de la plataforma, escribe a sashaalcalavyh@gmail.com."
     }
   },
   "regla_escalacion": "Si el tutor solicita un reembolso fuera de regla general, reporta un problema recurrente o expresa molestia, no inventar compensaciones ni descuentos; registrar incidente en el Loop de Calidad y escalar al equipo humano de la clínica."

@@ -1,5 +1,5 @@
 """
-Catálogo inicial de 50 láminas educativas veterinarias pre-cargadas por CoVet
+Catálogo inicial de 50 láminas educativas veterinarias pre-cargadas por LazoVet
 para Perros (P1-P10), Gatos (G1-G10), Conejos (C1-C10), Cuyes (Y1-Y10) y Erizos (E1-E10).
 Cada médico las recibe en estado editable y listas para aprobar desde su perfil.
 """

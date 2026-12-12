@@ -4,68 +4,77 @@ import { get3DMascotUrl } from './pet-silhouettes.js';
 const COVET_PLANS = [
   {
     id: 'LOW_COST',
-    name: 'Plan Low-Cost Individual',
-    shortName: 'Individual',
-    badge: 'Independientes',
-    price: '$14.990',
-    capacityLabel: 'Hasta 80 pacientes / mes',
-    capacityPct: 36,
-    hoursSaved: '~6 h/semana',
-    tagline: 'Para veterinari@s a domicilio o consulta individual que quieren ordenar su clínica hoy.',
-    phoneBadge: '● Agenda + SOAP IA',
+    name: 'Piloto Fundadores (3 meses)',
+    shortName: 'Piloto 3 Meses',
+    badge: 'Cupo Fundadores',
+    price: '$54.990',
+    priceUnit: 'pago único · 3 meses',
+    founderPrice: '$54.990',
+    founderSub: 'Equivale a $18.330/mes · Garantía 14 días',
+    capacityLabel: 'Hasta 150 fichas / mes',
+    capacityPct: 48,
+    hoursSaved: '~8 h/semana',
+    tagline: 'Acceso completo por 3 meses para veterinari@s independientes con garantía de devolución de 14 días.',
+    phoneBadge: '● Portal + SOAP IA',
     phoneHasMem: false,
     features: [
-      'Agenda web y ficha clínica digital',
-      'Dictado clínico SOAP asistido por IA',
-      'Recetas en PDF listas para enviar',
-      'Cumplimiento de privacidad Ley N° 21.719',
+      'Portal 100% marca blanca (tu nombre, colores y enlace propio)',
+      'Dictado clínico SOAP asistido por IA y Recetas PDF firmadas',
+      'Carné Digital 24/7 por OTP y recordatorios por correo $0 + Bandeja $0',
+      'Cumplimiento Ley N° 21.719 (DPA y respaldo cifrado AES-256)',
     ],
-    previewModules: ['Agenda Web', 'SOAP IA', 'Recetas PDF', 'Ley 21.719'],
+    previewModules: ['Marca Blanca', 'SOAP IA', 'Recetas PDF', 'Carné 24/7', 'Ley 21.719'],
   },
   {
     id: 'PRO_WHITE_LABEL',
-    name: 'Plan Pro White-Label',
-    shortName: 'Pro White-Label',
+    name: 'Plan Independiente Pro',
+    shortName: 'Independiente Pro',
     badge: 'Más elegido',
     price: '$29.990',
-    capacityLabel: 'Hasta 250 pacientes / mes',
+    priceUnit: 'CLP / mes (tarifa lista)',
+    founderPrice: '$19.990',
+    founderSub: 'Fundadores (primeros 5) · Garantía 14 días',
+    capacityLabel: 'Hasta 150 fichas / mes',
     capacityPct: 72,
-    hoursSaved: '~14 h/semana',
-    tagline: 'Tu propia marca blanca con identidad visual, mascota 3D y fidelización automática.',
+    hoursSaved: '~10 h/semana',
+    tagline: 'Para veterinari@s a domicilio, telemedicina o consulta propia que quieren terminar su jornada sin fichas pendientes.',
     phoneBadge: '● Marca Blanca 24/7',
-    phoneHasMem: true,
+    phoneHasMem: false,
     features: [
-      'Todo lo del Plan Individual',
-      'Portal 100% marca blanca (paleta, mascota y link propio)',
-      'Carné 24/7 y Membresía Cuidado Continuo para tus tutores',
-      'Recordatorios automáticos de vacunas + Respaldo AES-256',
+      'Pre-triaje y agenda web simple sin apps para tus tutores',
+      'Dictado clínico SOAP con IA + Recetas PDF con tu firma manuscrita',
+      'Carné Digital 24/7 por OTP, correo automático $0 y Bandeja $0 WhatsApp',
+      'Respaldo diario cifrado AES-256 y Contrato DPA Ley N° 21.719',
     ],
-    previewModules: ['Marca Blanca', 'SOAP IA', 'Carné 24/7', 'Recordatorios', 'AES-256'],
+    previewModules: ['Marca Blanca', 'SOAP IA', 'Recetas PDF', 'Recordatorios', 'AES-256'],
   },
   {
     id: 'CLINICA_MULTI',
-    name: 'Plan Clínica Física Multi-Box',
-    shortName: 'Multi-Box',
-    badge: 'Alto Flujo',
-    price: '$49.990',
-    capacityLabel: 'Flujo alto / Multi-Box',
+    name: 'Plan Clínica / Equipo',
+    shortName: 'Clínica / Equipo',
+    badge: 'Equipos',
+    price: '$54.990',
+    priceUnit: 'CLP / mes (tarifa lista)',
+    founderPrice: '$39.990',
+    founderSub: 'Fundadores · Garantía 14 días',
+    capacityLabel: 'Hasta 400 fichas / mes',
     capacityPct: 100,
-    hoursSaved: '~25+ h/semana',
-    tagline: 'Infraestructura dedicada para clínicas con varios médicos, alto volumen y crecimiento.',
-    phoneBadge: '● Multi-Box Pro',
-    phoneHasMem: true,
+    hoursSaved: '~20+ h/semana',
+    tagline: 'Para pequeñas clínicas con recepción y médicos de turno: admisión colaborativa, trazabilidad legal y biblioteca educativa.',
+    phoneBadge: '● Clínica & Equipo',
+    phoneHasMem: false,
     features: [
-      'Todo lo del Plan Pro White-Label',
-      'Múltiples profesionales y gestión multi-box',
-      'Mayor cuota de transcripción IA y mensajes WhatsApp',
-      'Soporte prioritario y acompañamiento de puesta en marcha',
+      'Todo lo del Plan Independiente Pro (hasta 400 fichas IA/mes)',
+      'Flujo Recepción → Médico de Turno en vivo con bitácora inmutable',
+      'Fichas protegidas con adendas fechadas y Epicrisis longitudinal IA',
+      'Biblioteca de láminas educativas y soporte de puesta en marcha',
     ],
-    previewModules: ['Multi-Box', 'Marca Blanca', 'IA Alto Flujo', 'WhatsApp Pro', 'Prioritario'],
+    previewModules: ['Recepción → Box', 'SOAP IA', 'Auditoría', 'Epicrisis IA', 'Láminas'],
   },
 ];
 
 const STUDIO_JARS = [
-  { key: 'salvia', name: 'Salvia CoVet', primary: '#4a7c59', soft: '#e5f2e9' },
+  { key: 'salvia', name: 'Salvia LazoVet', primary: '#4a7c59', soft: '#e5f2e9' },
   { key: 'teal', name: 'Teal Clínico', primary: '#0d9488', soft: '#e2f5f3' },
   { key: 'lavanda', name: 'Lavanda Calma', primary: '#7c6fa6', soft: '#eeeaf8' },
   { key: 'terracota', name: 'Terracota', primary: '#c46d5e', soft: '#faeae7' },
@@ -233,7 +242,7 @@ function getLogoSvg(size = 'hero', uid = 'main') {
   const showSub = size !== 'mini';
   const vb = showSub ? '0 0 420 142' : '0 0 260 84';
   return `
-    <svg class="${cls}" viewBox="${vb}" role="img" aria-label="CoVet — Para veterinarios y tutores" xmlns="http://www.w3.org/2000/svg">
+    <svg class="${cls}" viewBox="${vb}" role="img" aria-label="LazoVet — Para veterinarios y tutores" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="covetGrad-${uid}" x1="0%" y1="30%" x2="100%" y2="70%">
           <stop offset="0%" class="covet-grad-stop-1" />
@@ -241,9 +250,9 @@ function getLogoSvg(size = 'hero', uid = 'main') {
           <stop offset="100%" class="covet-grad-stop-3" />
         </linearGradient>
       </defs>
-      <text x="${showSub ? 210 : 130}" y="${showSub ? 82 : 62}" text-anchor="middle"
+      <text x="${showSub ? 210 : 130}" y="${showSub ? 82 : 60}" text-anchor="middle"
         font-family="Georgia, 'Times New Roman', serif" font-weight="600"
-        font-size="${showSub ? 96 : 64}" letter-spacing="-2" fill="url(#covetGrad-${uid})">CoVet</text>
+        font-size="${showSub ? 84 : 52}" letter-spacing="-1.5" fill="url(#covetGrad-${uid})">LazoVet</text>
       ${showSub ? `<text x="210" y="122" text-anchor="middle"
         font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-weight="400"
         font-size="25" letter-spacing="0.2" class="covet-logo-sub">Para veterinarios y tutores</text>` : ''}
@@ -287,7 +296,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
   if (!root) return;
 
   document.body.classList.add('covet-landing-active');
-  document.title = 'CoVet — Para veterinarios y tutores';
+  document.title = 'LazoVet — Para veterinarios y tutores';
   root.classList.remove('hidden');
   root.setAttribute('data-lenis-prevent', '');
 
@@ -320,7 +329,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
   root.innerHTML = `
     <div class="covet-stage" id="covet-stage">
       <!-- ==================== PORTADA PRINCIPAL (/) ==================== -->
-      <section class="covet-cover" id="covet-cover" aria-label="Presentación CoVet">
+      <section class="covet-cover" id="covet-cover" aria-label="Presentación LazoVet">
         <div class="covet-cover-topbar">
           <button type="button" class="covet-theme-btn js-covet-theme-toggle" aria-label="Cambiar tema">🌙</button>
         </div>
@@ -336,7 +345,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
           <div class="covet-hero-core" id="covet-hero-core">
             <div class="covet-cat-wrap" id="covet-cat-wrap">
               ${catUrl
-                ? `<img src="${catUrl}" alt="Mascota CoVet" class="covet-cat-img" id="covet-cat-img" draggable="false" />`
+                ? `<img src="${catUrl}" alt="Mascota LazoVet" class="covet-cat-img" id="covet-cat-img" draggable="false" />`
                 : '<div class="covet-cat-fallback">🐱</div>'}
               <div class="covet-cat-shadow" id="covet-cat-shadow"></div>
             </div>
@@ -364,7 +373,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
       </section>
 
       <!-- ==================== VISTA VETERINARIOS (DERECHA) ==================== -->
-      <section class="covet-panel covet-panel--vet hidden" id="covet-panel-vet" data-lenis-prevent aria-label="CoVet para Veterinarios">
+      <section class="covet-panel covet-panel--vet hidden" id="covet-panel-vet" data-lenis-prevent aria-label="LazoVet para Veterinarios">
         <header class="covet-panel-header">
           <div class="covet-header-left">
             <button type="button" class="covet-back-btn js-back-cover" aria-label="Volver al inicio">←<span class="cv-hide-mobile"> Inicio</span></button>
@@ -378,9 +387,9 @@ export function initCovetLanding({ apiBase = '' } = {}) {
 
         <div class="covet-panel-container">
           <div class="covet-panel-hero">
-            <span class="covet-pill">✨ ESTUDIO EN VIVO · VETERINARI@S</span>
-            <h1>Arma tu portal clínico en vivo y pruébalo 14 días gratis</h1>
-            <p>Elige tu plan según tu flujo mensual, prueba un frasco de color y tu mascota 3D, y mira cómo cobrará vida tu clínica en el celular de tus tutores.</p>
+            <span class="covet-pill">✨ SOFTWARE CLÍNICO IA · VETERINARI@S</span>
+            <h1>Arma tu portal clínico en vivo y despídete de pasar fichas de noche</h1>
+            <p>Dicta tu consulta por voz, entrega la Receta PDF firmada y activa recordatorios automáticos para tus tutores con tu propia marca.</p>
           </div>
 
           <!-- Estudio creativo de 3 columnas (Frascos/Planes + Celular en vivo + Mascotas/Detalles) -->
@@ -437,8 +446,8 @@ export function initCovetLanding({ apiBase = '' } = {}) {
                   </div>
 
                   <div class="cv-phone-mem-pill" id="cv-phone-mem-pill">
-                    <span>🛡️ Membresía $8.990</span>
-                    <span class="cv-phone-mem-tag">Suscribir</span>
+                    <span>📄 Recetas PDF & Carné 24/7</span>
+                    <span class="cv-phone-mem-tag">Activo</span>
                   </div>
                 </div>
               </div>
@@ -460,22 +469,22 @@ export function initCovetLanding({ apiBase = '' } = {}) {
 
                 <div class="cv-sum-price-strip">
                   <div>
-                    <small>Hoy pagas</small>
-                    <strong>$0 CLP</strong>
-                    <span>14 días gratis</span>
+                    <small>Precio Fundadores</small>
+                    <strong id="covet-live-founder-price">$19.990</strong>
+                    <span id="covet-live-founder-sub">Primeros 5 · Garantía 14 días</span>
                   </div>
                   <div class="cv-sum-divider"></div>
                   <div>
-                    <small>Luego renovación</small>
+                    <small>Tarifa lista</small>
                     <strong id="covet-live-price">$29.990</strong>
-                    <span>CLP / mes</span>
+                    <span id="covet-live-price-unit">CLP / mes</span>
                   </div>
                 </div>
 
                 <div class="cv-meter-wrap">
                   <div class="cv-meter-meta">
-                    <span id="covet-live-cap">Hasta 250 pacientes / mes</span>
-                    <strong id="covet-live-hours">~14 h/sem</strong>
+                    <span id="covet-live-cap">Hasta 150 fichas / mes</span>
+                    <strong id="covet-live-hours">Ahorra ~10 h/semana</strong>
                   </div>
                   <div class="covet-meter-track"><div class="covet-meter-fill" id="covet-live-meter"></div></div>
                 </div>
@@ -483,16 +492,16 @@ export function initCovetLanding({ apiBase = '' } = {}) {
                 <ul class="covet-live-features" id="covet-live-features"></ul>
 
                 <button type="button" class="covet-btn-primary cv-full-btn" id="btn-open-vet-trial-form">
-                  ✨ Comenzar mis 14 días gratis
+                  ✨ Reservar mi cupo Fundador
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- Formulario de activación 14 días (desplegable suave) -->
+          <!-- Formulario de activación Fundadores (desplegable suave) -->
           <form class="covet-lead-form cv-studio-card hidden" id="form-vet-trial-lead">
-            <h3 style="margin:0;">🎁 Activa tu prueba gratuita de 14 días</h3>
-            <p class="covet-form-hint">Quedará reservada tu configuración (<strong id="vet-lead-summary-label">Plan Pro White-Label</strong>). Te enviaremos el enlace de activación y suscripción automática (tarjeta / Mercado Pago).</p>
+            <h3 style="margin:0;">🚀 Activa tu portal con tarifa Fundadores</h3>
+            <p class="covet-form-hint">Quedará reservada tu configuración (<strong id="vet-lead-summary-label">Plan Independiente Pro</strong>). Activación por Transferencia Directa ($0 comisión) o MercadoPago, con garantía de devolución de 14 días si no te ahorra horas reales.</p>
             <div class="covet-form-grid">
               <input type="text" id="vet-lead-name" aria-label="Tu nombre o nombre de clínica" placeholder="Tu nombre o nombre de clínica *" required />
               <input type="email" id="vet-lead-email" aria-label="Correo electrónico profesional" placeholder="Correo electrónico *" required />
@@ -500,7 +509,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
               <input type="text" id="vet-lead-city" aria-label="Comuna o Región opcional" placeholder="Comuna / Región (opcional)" />
             </div>
             <div class="covet-form-actions">
-              <button type="submit" class="covet-btn-primary" id="btn-submit-vet-lead">Solicitar activación de 14 días</button>
+              <button type="submit" class="covet-btn-primary" id="btn-submit-vet-lead">Solicitar activación Fundador</button>
             </div>
             <div class="covet-form-feedback hidden" id="vet-lead-feedback"></div>
           </form>
@@ -514,7 +523,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
       </section>
 
       <!-- ==================== VISTA TUTORES (IZQUIERDA) ==================== -->
-      <section class="covet-panel covet-panel--tutor hidden" id="covet-panel-tutor" data-lenis-prevent aria-label="CoVet para Tutores">
+      <section class="covet-panel covet-panel--tutor hidden" id="covet-panel-tutor" data-lenis-prevent aria-label="LazoVet para Tutores">
         <header class="covet-panel-header">
           <div class="covet-header-left">
             <button type="button" class="covet-back-btn js-back-cover" aria-label="Volver al inicio">←<span class="cv-hide-mobile"> Inicio</span></button>
@@ -530,18 +539,18 @@ export function initCovetLanding({ apiBase = '' } = {}) {
           <div class="covet-panel-hero">
             <span class="covet-pill">🐾 Para Tutores de Mascotas</span>
             <h1>La salud de tu mascota ordenada, segura y siempre contigo</h1>
-            <p>Carné digital e historial clínico 24/7, recetas en PDF y recordatorios automáticos de vacunas y desparasitación junto a veterinarios de la red CoVet.</p>
+            <p>Carné digital e historial clínico 24/7, recetas en PDF y recordatorios automáticos de vacunas y desparasitación junto a veterinarios de la red LazoVet.</p>
           </div>
 
           <div class="covet-tutor-highlight">
             <div>
-              <span class="covet-live-kicker">Membresía Cuidado Continuo CoVet</span>
-              <h2>$8.990 <small>CLP/mes</small></h2>
+              <span class="covet-live-kicker">Cuidado Continuo · Incluido vía tu Veterinari@</span>
+              <h2>Tu Carné Clínico <small>siempre contigo</small></h2>
               <ul class="covet-live-features">
-                <li>Carné e Historial Clínico 24/7 con acceso privado por WhatsApp o correo</li>
-                <li>Recetas e indicaciones médicas en PDF siempre disponibles</li>
-                <li>Recordatorios automáticos de vacunas y controles preventivos</li>
-                <li>Red de médicos veterinarios en expansión a lo largo de Chile</li>
+                <li>Carné e Historial Clínico 24/7 con acceso privado por código OTP</li>
+                <li>Recetas e indicaciones médicas en PDF legibles y sin dudas en casa</li>
+                <li>Recordatorios automáticos de vacunas, antiparasitarios y controles</li>
+                <li>Planes preventivos opcionales definidos directamente por tu clínica tratante</li>
               </ul>
             </div>
           </div>
@@ -549,7 +558,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
           <!-- Opción A: Veterinarios activos + Recomendar -->
           <div class="covet-tutor-block">
             <div class="covet-block-head">
-              <h3>🏥 Veterinarios disponibles hoy en CoVet</h3>
+              <h3>🏥 Veterinarios disponibles hoy en LazoVet</h3>
               <p>Si ya te atiendes con una clínica de nuestra red, entra directo a su portal:</p>
             </div>
             <div class="covet-clinics-grid" id="covet-public-clinics-grid">
@@ -558,20 +567,20 @@ export function initCovetLanding({ apiBase = '' } = {}) {
 
             <div class="covet-recommend-card">
               <div>
-                <strong>¿Tu veterinari@ de confianza aún no usa CoVet?</strong>
+                <strong>¿Tu veterinari@ de confianza aún no usa LazoVet?</strong>
                 <p>Compártele el enlace por WhatsApp para que conozca la plataforma y pueda sumarse a la red.</p>
               </div>
               <a class="covet-btn-secondary" id="btn-recommend-vet-wa" target="_blank" rel="noopener" href="#">
-                📲 Recomendar CoVet a mi veterinari@
+                📲 Recomendar LazoVet a mi veterinari@
               </a>
             </div>
           </div>
 
-          <!-- Opción B: Suscripción / Lista de espera Red CoVet -->
+          <!-- Opción B: Lista de espera Red CoVet -->
           <div class="covet-tutor-block">
             <div class="covet-block-head">
-              <h3>🌿 Quiero suscribirme o unirme a la Red CoVet</h3>
-              <p>Déjanos tu comuna y te avisaremos en cuanto habilitemos nuevos veterinarios en tu zona para activar tu membresía.</p>
+              <h3>🌿 Avísame cuando haya veterinarios en mi comuna</h3>
+              <p>Déjanos tu comuna y te avisaremos en cuanto sumemos médicos veterinarios cerca de ti.</p>
             </div>
             <form class="covet-lead-form" id="form-tutor-waitlist" style="margin-top:0.5rem; padding-top:0; border-top:none;">
               <div class="covet-form-grid">
@@ -582,7 +591,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
               </div>
               <div class="covet-form-actions">
                 <button type="submit" class="covet-btn-primary" id="btn-submit-tutor-lead">
-                  🐾 Quiero suscribirme / Unirme a la lista
+                  🐾 Unirme a la lista de espera
                 </button>
               </div>
               <div class="covet-form-feedback hidden" id="tutor-lead-feedback"></div>
@@ -974,7 +983,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
             <span class="covet-plan-badge">${escapeHtml(p.badge)}</span>
           </div>
           <div class="cv-plan-pill-bottom">
-            <span class="cv-plan-pill-price">${escapeHtml(p.price)}/mes</span>
+            <span class="cv-plan-pill-price">${escapeHtml(p.founderPrice || p.price)}${p.id === 'LOW_COST' ? ' (3m)' : '/mes'}</span>
             <small>${escapeHtml(p.capacityLabel)}</small>
           </div>
         </button>
@@ -985,10 +994,16 @@ export function initCovetLanding({ apiBase = '' } = {}) {
     }
 
     const updatePhoneAndSummary = () => {
+      const liveFounderPrice = document.getElementById('covet-live-founder-price');
+      const liveFounderSub = document.getElementById('covet-live-founder-sub');
+      const livePriceUnit = document.getElementById('covet-live-price-unit');
       if (liveBadge) liveBadge.textContent = plan.badge;
       if (liveTitle) liveTitle.textContent = plan.name;
       if (liveTagline) liveTagline.textContent = plan.tagline;
+      if (liveFounderPrice) liveFounderPrice.textContent = plan.founderPrice || plan.price;
+      if (liveFounderSub) liveFounderSub.textContent = plan.founderSub || 'Garantía 14 días';
       if (livePrice) livePrice.textContent = plan.price;
+      if (livePriceUnit) livePriceUnit.textContent = plan.priceUnit || 'CLP / mes';
       if (liveCap) liveCap.textContent = plan.capacityLabel;
       if (liveHours) liveHours.textContent = `Ahorra ${plan.hoursSaved}`;
       if (liveMeter) liveMeter.style.width = `${plan.capacityPct}%`;
@@ -1001,10 +1016,8 @@ export function initCovetLanding({ apiBase = '' } = {}) {
           .join('');
       }
       if (phoneMemPill) {
-        phoneMemPill.classList.toggle('is-muted', !plan.phoneHasMem);
-        phoneMemPill.innerHTML = plan.phoneHasMem
-          ? '<span>🛡️ Membresía $8.990</span><span class="cv-phone-mem-tag">Activa</span>'
-          : '<span>📄 Recetas PDF & SOAP IA</span><span class="cv-phone-mem-tag">Activo</span>';
+        phoneMemPill.classList.remove('is-muted');
+        phoneMemPill.innerHTML = '<span>📄 Recetas PDF & Carné 24/7</span><span class="cv-phone-mem-tag">Activo</span>';
       }
       if (livePhone && sourceEl) {
         triggerPhoneSplash(selectedJar.primary);
@@ -1068,7 +1081,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
       });
     } catch (_) {}
     const waText = encodeURIComponent(
-      `Hola CoVet! Quiero activar mis 14 días gratis del ${plan.name} (${plan.price}/mes). Clínica: ${payload.nombre} (${payload.email}). Color: ${selectedJar.name}, Mascota: ${selectedMascot}.`
+      `Hola! Quiero activar mi cupo Fundador del ${plan.name} (${plan.founderPrice || plan.price}). Clínica: ${payload.nombre} (${payload.email}). Color: ${selectedJar.name}, Mascota: ${selectedMascot}.`
     );
     if (vetFeedback) {
       vetFeedback.classList.remove('hidden');
@@ -1076,12 +1089,12 @@ export function initCovetLanding({ apiBase = '' } = {}) {
         <strong>✓ ¡Solicitud registrada!</strong> Guardamos tu configuración del <strong>${escapeHtml(plan.name)}</strong>.
         <div style="margin-top:0.65rem;">
           <a class="covet-btn-secondary" target="_blank" rel="noopener" href="https://wa.me/56958083908?text=${waText}">
-            💬 Acelerar activación por WhatsApp
+            💬 Coordinar activación por WhatsApp
           </a>
         </div>
       `;
     }
-    if (btn) { btn.disabled = false; btn.textContent = 'Solicitar activación de 14 días'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Solicitar activación Fundador'; }
   });
 
   // ==================== VISTA TUTOR ====================
@@ -1089,7 +1102,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
   if (recBtn) {
     const shareUrl = window.location.origin;
     const msg = encodeURIComponent(
-      `Hola doc! Conocí CoVet (${shareUrl}), una plataforma chilena donde los tutores tenemos el carné digital 24/7 y recordatorios de vacunas, y los veterinarios tienen agenda + fichas con IA. ¡Ojalá puedas sumarte!`
+      `Hola doc! Conocí LazoVet (${shareUrl}), una plataforma chilena donde los tutores tenemos el carné digital 24/7 y recordatorios de vacunas, y los veterinarios tienen agenda + fichas con IA. ¡Ojalá puedas sumarte!`
     );
     recBtn.href = `https://wa.me/?text=${msg}`;
   }
@@ -1130,7 +1143,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
       telefono: document.getElementById('tutor-lead-phone')?.value?.trim() || '',
       email: document.getElementById('tutor-lead-email')?.value?.trim() || '',
       comuna: document.getElementById('tutor-lead-city')?.value?.trim() || '',
-      plan_interes: 'MEMBRESIA_TUTOR_8990',
+      plan_interes: 'RED_TUTORES_CARNET',
     };
     if (btn) { btn.disabled = true; btn.textContent = 'Registrando...'; }
     try {
@@ -1142,10 +1155,10 @@ export function initCovetLanding({ apiBase = '' } = {}) {
     } catch (_) {}
     if (tutorFeedback) {
       tutorFeedback.classList.remove('hidden');
-      tutorFeedback.innerHTML = '<strong>✓ ¡Te anotamos en la Red CoVet!</strong> Te avisaremos por WhatsApp y correo apenas tengamos veterinarios disponibles en tu comuna.';
+      tutorFeedback.innerHTML = '<strong>✓ ¡Te anotamos en la Red LazoVet!</strong> Te avisaremos por WhatsApp y correo apenas tengamos veterinarios disponibles en tu comuna.';
     }
     formTutor.reset();
-    if (btn) { btn.disabled = false; btn.textContent = '🐾 Quiero suscribirme / Unirme a la lista'; }
+    if (btn) { btn.disabled = false; btn.textContent = '🐾 Unirme a la lista de espera'; }
   });
 
   if (window.location.hash === '#vet') openPanel('vet');

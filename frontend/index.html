@@ -7,7 +7,7 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="page-kind" content="service">
-  <title>CoVet — Para veterinarios y tutores</title>
+  <title>LazoVet — Para veterinarios y tutores</title>
   <meta name="description"
     content="Plataforma médica veterinaria: triaje clínico inteligente para tutores, primeros auxilios y dictado SOAP con IA para veterinarios.">
   <meta name="theme-color" content="#0d9488">
@@ -185,8 +185,8 @@
           </div>
         </div>
 
-        <!-- COLUMNA SECUNDARIA (DERECHA PC / ABAJO MÓVIL): MEMBRESÍA CUIDADO CONTINUO -->
-        <aside class="daniela-pricing-section client-pricing-compact stagger-item stagger-2" id="daniela-pricing-section">
+        <!-- COLUMNA SECUNDARIA (OCULTA — PLANES PREVENTIVOS CONFIGURABLES POR CLÍNICA EN FASE 2) -->
+        <aside class="daniela-pricing-section client-pricing-compact stagger-item stagger-2 hidden" id="daniela-pricing-section" aria-hidden="true">
           <div class="daniela-pricing-card glass-panel rare-card">
             <div class="pricing-card-header pricing-header-compact">
               <div class="pricing-header-copy">
@@ -388,7 +388,7 @@
           <!-- C) Preguntas Clínicas Dinámicas -->
           <div class="form-section-header dynamic-header">
             <h3>2. Preguntas Clínicas Específicas</h3>
-            <p>El Agente CoVet preparó estas 3 preguntas adaptadas al cuadro clínico detectado:</p>
+            <p>El Agente LazoVet preparó estas 3 preguntas adaptadas al cuadro clínico detectado:</p>
           </div>
           <div class="dynamic-questions-list" id="dynamic-questions-list">
             <!-- Se inyectan dinámicamente las 3 preguntas -->
@@ -467,7 +467,7 @@
           <div class="recognized-icon">✨</div>
           <div class="recognized-content">
             <strong id="patient-recognized-title">¡Hola de nuevo!</strong>
-            <p id="patient-recognized-text">El Agente CoVet encontró el historial clínico previo de tu mascota y ya lo
+            <p id="patient-recognized-text">El Agente LazoVet encontró el historial clínico previo de tu mascota y ya lo
               adjuntó para el veterinario.</p>
           </div>
         </div>
@@ -606,8 +606,8 @@
           </button>
         </div>
       </div>
-    <!-- BLOQUE C: WIDGET FLOTANTE PERSISTENTE DE MEMBRESÍA (PC Y MÓVIL) -->
-      <div class="floating-membership-widget" id="floating-membership-widget">
+    <!-- BLOQUE C: WIDGET DE MEMBRESÍA OCULTO (CONFIGURABLE POR CLÍNICA EN FASE 2) -->
+      <div class="floating-membership-widget hidden" id="floating-membership-widget" aria-hidden="true">
         <button type="button" class="floating-membership-btn" id="btn-floating-subscribe-modal">
           <span class="floating-mem-icon" aria-hidden="true">🛡️</span>
           <span class="floating-mem-copy">
@@ -633,7 +633,7 @@
               </svg>
             </div>
             <div>
-              <h1 class="brand-title">CoVet <span class="badge-tag">Panel Veterinario</span></h1>
+              <h1 class="brand-title">LazoVet <span class="badge-tag">Panel Veterinario</span></h1>
               <p class="brand-subtitle">Box Clínico, Dictado SOAP & Agenda en Vivo</p>
             </div>
           </div>
@@ -694,7 +694,7 @@
                   <div class="vet-mascot-bubble" role="status" aria-live="polite">
                     <span id="vet-home-mascot-bubble-text">Hola, revisando tus citas agendadas para hoy...</span>
                   </div>
-                  <div class="vet-mascot-stage" id="vet-home-mascot-stage" title="Tu asistente clínico CoVet"></div>
+                  <div class="vet-mascot-stage" id="vet-home-mascot-stage" title="Tu asistente clínico LazoVet"></div>
                 </div>
 
                 <div class="vet-agenda-today-header">
@@ -1408,8 +1408,8 @@
             </div>
           </details>
 
-          <!-- Panel de Suscriptores Membresía Cuidado Continuo ($8.990/mes) -->
-          <section class="panel-card glass-panel" id="vet-memberships-panel" style="margin-top: 1.25rem;">
+          <!-- Panel de Suscriptores Membresía (Oculto hasta Fase 2 configurable por clínica) -->
+          <section class="panel-card glass-panel hidden" id="vet-memberships-panel" style="margin-top: 1.25rem;" aria-hidden="true">
             <div class="panel-header flex-between">
               <div>
                 <h2>💖 Suscriptores Membresía Cuidado Continuo ($8.990/mes)</h2>
@@ -1533,8 +1533,8 @@
                         </div>
 
                         <div class="vet-studio-phone-float-mem" id="vet-studio-phone-mem-pill">
-                          <span>🛡️ Membresía $8.990</span>
-                          <span class="vet-studio-mem-tag">Suscribir</span>
+                          <span>📄 Carné Digital 24/7</span>
+                          <span class="vet-studio-mem-tag">Activo</span>
                         </div>
                       </div>
                     </div>
@@ -1567,7 +1567,7 @@
                     <div class="vet-studio-tray-title" style="margin-top:0.9rem;">🧩 Elementos en Vista Previa</div>
                     <div class="vet-studio-toggles">
                       <button type="button" class="vet-studio-toggle active" id="toggle-studio-mem" data-target="mem">
-                        <span>🛡️ Membresía flotante</span>
+                        <span>📄 Badge Carné 24/7</span>
                         <span class="vet-toggle-dot">ON</span>
                       </button>
                       <button type="button" class="vet-studio-toggle active" id="toggle-studio-247" data-target="247">
@@ -1652,7 +1652,7 @@
                 </div>
                 <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
                   <button type="button" id="btn-clear-signature" class="btn-outline-small" style="padding:0.55rem 0.9rem;">🧹 Limpiar</button>
-                  <button type="button" id="btn-save-signature" class="btn-submit" style="flex:1;">💾 Guardar mi Firma en CoVet</button>
+                  <button type="button" id="btn-save-signature" class="btn-submit" style="flex:1;">💾 Guardar mi Firma en LazoVet</button>
                 </div>
               </div>
             </section>
@@ -1667,7 +1667,7 @@
                 <img id="vet-qr-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Código QR WhatsApp Doctora"
                   style="width:200px; height:200px; border-radius:14px; border:2px solid color-mix(in srgb, var(--teal-primary, #0D9488) 28%, transparent); background:#ffffff; padding:6px;">
                 <div style="margin-top:0.75rem; display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
-                  <a id="btn-download-vet-qr" href="#" download="QR_Consulta_CoVet.png" class="btn-action-primary" style="text-decoration:none; padding:0.5rem 0.9rem; font-size:0.86rem;">
+                  <a id="btn-download-vet-qr" href="#" download="QR_Consulta_LazoVet.png" class="btn-action-primary" style="text-decoration:none; padding:0.5rem 0.9rem; font-size:0.86rem;">
                     ⬇️ Descargar QR para Imprimir
                   </a>
                   <button type="button" id="btn-copy-vet-qr-link" class="btn-outline-small" style="padding:0.5rem 0.9rem;">
@@ -1799,7 +1799,7 @@
                 <p>Lo que SÍ o SÍ debe decirle el médico al tutor para que todo salga gratis y automático</p>
               </div>
               <div style="font-size:0.88rem; line-height:1.55;">
-                <p><strong>1) Tu QR / "Hola" abre 24 horas gratis ($0):</strong> si el tutor no agendó por WhatsApp ese día, muéstrale tu <strong>Código QR</strong> antes de terminar la consulta para que envíe <em>"Hola"</em>. Apenas llegue ese mensaje, CoVet dispara su <strong>Receta PDF automática</strong> sin pagar plantillas.</p>
+                <p><strong>1) Tu QR / "Hola" abre 24 horas gratis ($0):</strong> si el tutor no agendó por WhatsApp ese día, muéstrale tu <strong>Código QR</strong> antes de terminar la consulta para que envíe <em>"Hola"</em>. Apenas llegue ese mensaje, LazoVet dispara su <strong>Receta PDF automática</strong> sin pagar plantillas.</p>
                 <p><strong>2) Ley N° 21.719:</strong> marca el consentimiento presencial solo si el tutor autorizó recibir su ficha y recordatorios por WhatsApp.</p>
                 <p><strong>3) Recordatorios repetitivos:</strong> si dictas <em>"cada 6 horas"</em>, indica siempre <strong>por cuántos días</strong>. Los recordatorios a días/meses salen a las <strong>09:30 AM hora Chile</strong>.</p>
                 <p><strong>4) Bandeja $0 (citas y controles &gt;24h):</strong> cada cita agendada programa un recordatorio previo. Los que caen <strong>dentro de 24h</strong> desde el último mensaje del tutor salen <strong>automáticos a $0</strong>; todos los demás que superen las 24h pasan directo a <em>Agenda &amp; Citas → Bandeja $0</em> para que los envíes en 1 clic desde tu WhatsApp normal sin gastar dinero. ¡Revísala cada mañana y tarde!</p>
@@ -1837,7 +1837,7 @@
       <div class="admin-header-row">
         <div class="admin-title-box">
           <div class="admin-badge">⚡ SUPERADMIN CONSOLE • SASHA ALCALÁ</div>
-          <h2>Centro de Operaciones y Métricas CoVet</h2>
+          <h2>Centro de Operaciones y Métricas LazoVet</h2>
           <p>Monitoreo en vivo de infraestructura Hetzner VPS, trazabilidad Ley 21.719 y flujos agénticos.</p>
         </div>
         <div class="admin-actions-top">
@@ -1876,7 +1876,7 @@
         </div>
 
         <div class="glass-panel admin-kpi-card">
-          <span class="kpi-label">Citas en Agenda CoVet</span>
+          <span class="kpi-label">Citas en Agenda LazoVet</span>
           <div class="kpi-value-row">
             <span class="kpi-num" id="admin-kpi-confirmed-citas">0</span>
             <span class="kpi-tag" id="admin-kpi-hold-citas">0 en HOLD 15m</span>
@@ -2199,11 +2199,11 @@
               <small class="brand-field-hint">Se cifra en PostgreSQL con PBKDF2-HMAC-SHA256.</small>
             </div>
             <div class="brand-form-group">
-              <label for="brand-input-plan">💼 Plan SaaS CoVet</label>
+              <label for="brand-input-plan">💼 Plan SaaS LazoVet</label>
               <select id="brand-input-plan" class="clinical-input">
-                <option value="LOW_COST">Plan Low-Cost Individual ($14.990 CLP/mes)</option>
-                <option value="PRO_WHITE_LABEL" selected>Plan Pro White-Label ($29.990 CLP/mes)</option>
-                <option value="CLINICA_MULTI">Plan Clínica Física Multi-Box ($49.990 CLP/mes)</option>
+                <option value="LOW_COST">Piloto Fundadores 3 Meses ($54.990 pago único)</option>
+                <option value="PRO_WHITE_LABEL" selected>Plan Independiente Pro ($29.990/mes · Fundadores $19.990)</option>
+                <option value="CLINICA_MULTI">Plan Clínica / Equipo ($54.990/mes · Fundadores $39.990)</option>
               </select>
               <small class="brand-field-hint">Define la tarifa sugerida al generar el link de cobro SaaS en MercadoPago.</small>
             </div>
@@ -2343,7 +2343,7 @@
           <div class="privacy-item" id="privacy-item-controller">
             <strong>(a) Identificación del Responsable y Encargado del Tratamiento (Art. 14):</strong>
             <p id="privacy-controller-text">El profesional o clínica veterinaria tratante actúa como <strong>Responsable
-                del Tratamiento</strong> (Data Controller). CoVet Chile opera exclusivamente como <strong>Encargado del
+                del Tratamiento</strong> (Data Controller). LazoVet Chile opera exclusivamente como <strong>Encargado del
                 Tratamiento</strong> (Data Processor) bajo estrictas medidas de seguridad técnica y organizativa
               mediante un Acuerdo de Tratamiento de Datos (DPA).</p>
           </div>
@@ -2381,8 +2381,8 @@
             <strong>(f) Términos, Política de Reembolsos y Cancelación Fácil:</strong>
             <p>Las consultas pueden reprogramarse o cancelarse sin costo hasta 2 horas antes del bloque confirmado. Si la
               atención no se realiza por causa imputable a la clínica, corresponde reembolso del 100% al mismo medio de
-              pago en 3 a 5 días hábiles. La Membresía Cuidado Continuo ($8.990 CLP/mes, IVA incluido) tiene renovación
-              automática mensual y puede cancelarse en 1 clic desde tu Carné 24/7 antes del siguiente cobro.</p>
+              pago en 3 a 5 días hábiles. Los planes preventivos o membresías, cuando la clínica decide ofrecerlos, son
+              definidos e informados directamente por la clínica tratante.</p>
           </div>
           <div class="privacy-item">
             <strong>(g) Plazos de Retención de Datos:</strong>
@@ -2394,7 +2394,7 @@
             <strong>(h) Cookies, Contacto y Derechos de Autor (Copyright):</strong>
             <p id="privacy-copyright-text">No utilizamos cookies publicitarias ni rastreadores de terceros (solo memoria
               local técnica para tema y preferencia visual). Para dudas, ejercicio de derechos ARSOP+ o reclamos de
-              propiedad intelectual/copyright, contáctanos en <strong>privacidad@covet.cl</strong> o al correo del
+              propiedad intelectual/copyright, contáctanos en <strong>sashaalcalavyh@gmail.com</strong> o al correo del
               profesional indicado en la sección (a).</p>
           </div>
         </div>
@@ -2409,7 +2409,7 @@
     <!-- ======================================================= -->
     <div class="modal-backdrop hidden" id="modal-vet-pin" data-lenis-prevent>
       <div class="glass-panel modal-pin-card daniela-login-portal-card" data-lenis-prevent>
-        <div class="vet-login-top-nav"><a href="/#vet" class="vet-login-back-link">← Volver a CoVet</a></div>
+        <div class="vet-login-top-nav"><a href="/#vet" class="vet-login-back-link">← Volver a LazoVet</a></div>
         <div class="modal-pin-header">
           <div class="daniela-login-lock-badge">🔒 ACCESO INTERNO CERRADO</div>
           <span class="pin-shield-icon">🩺</span>
@@ -2510,7 +2510,7 @@
     <div class="modal-backdrop hidden" id="modal-admin-auth">
       <div class="glass-panel modal-pin-card daniela-login-portal-card">
         <div class="modal-pin-header">
-          <div class="daniela-login-lock-badge">🛡️ SUPERADMIN COVET</div>
+          <div class="daniela-login-lock-badge">🛡️ SUPERADMIN LAZOVET</div>
           <span class="pin-shield-icon">🔐</span>
           <h3>Consola Ejecutiva SuperAdmin</h3>
           <p>Ingresa tu llave administrativa (<code>X-Admin-Key</code>) para operar marcas blancas, respaldos AES-256 y métricas.</p>
@@ -2752,7 +2752,7 @@
         <div class="modal-privacy-body">
           <p style="font-size: 0.9rem; color: var(--text-dim); margin-bottom: 1.25rem;">
             Conforme al Artículo 21 de la Ley N° 21.719, el veterinario es el <strong>Responsable del
-              Tratamiento</strong> y CoVet SpA el <strong>Encargado</strong>. Suscribe este contrato para blindar tu
+              Tratamiento</strong> y LazoVet Chile el <strong>Encargado</strong>. Suscribe este contrato para blindar tu
             práctica ante multas de la APDP.
           </p>
           <div id="dpa-sig-gate-box" class="dpa-sig-gate-box hidden"></div>
@@ -2952,7 +2952,7 @@
 
     <!-- Footer General -->
     <footer class="app-footer">
-      <p>Portal Clínico Veterinario · Protección de Datos Ley N° 21.719 · Tecnología CoVet</p>
+      <p>Portal Clínico Veterinario · Protección de Datos Ley N° 21.719 · Tecnología LazoVet</p>
       <div class="footer-legal-links">
         <button type="button" class="footer-link-btn" id="btn-footer-privacy-legal">⚖️ Privacidad, Términos y Reembolsos</button>
         <span aria-hidden="true">·</span>
@@ -2976,7 +2976,7 @@
     }
   </script>
 
-  <div id="covet-landing-root" class="covet-landing-root hidden" aria-label="CoVet Inicio"></div>
+  <div id="covet-landing-root" class="covet-landing-root hidden" aria-label="LazoVet Inicio"></div>
   <script type="module" src="/main.js"></script>
 
   <!-- MODAL PRIVADO: MI CARNÉ E HISTORIAL CLÍNICO (OTP WHATSAPP 6 DÍGITOS) -->

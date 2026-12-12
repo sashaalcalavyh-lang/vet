@@ -1,6 +1,6 @@
-# VetSaaS 🐾
+# LazoVet 🐾
 
-Micro-SaaS para gestión ágil, fichas clínicas y fidelización preventiva por WhatsApp para clínicas veterinarias.
+Plataforma clínica veterinaria de nueva generación (antes CoVet): portal marca blanca, dictado SOAP con IA, Recetas PDF firmadas, Carné Digital 24/7 y seguimiento preventivo (Ley N° 21.719).
 
 ## 🚀 Arquitectura Híbrida
 

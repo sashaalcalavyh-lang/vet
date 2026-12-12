@@ -12308,17 +12308,9 @@ body:not(.covet-landing-active) .clean-form textarea {
 
 
 /* === COVET CLIENT VIEW & MEMBERSHIP POLISH v4 === */
-/* 1. Barra de Membresía: fija en el flujo de la página (nunca flotando sobre el micrófono) */
+/* 1. Barra de Membresía fija $8.990 oculta (planes preventivos pasan a ser configurables por clínica en Fase 2) */
 #view-client .floating-membership-widget {
-  position: static !important;
-  inset: auto !important;
-  right: auto !important;
-  bottom: auto !important;
-  z-index: auto !important;
-  width: 100% !important;
-  max-width: 540px !important;
-  margin: 1rem auto 1.25rem !important;
-  padding: 0 0.75rem !important;
+  display: none !important;
 }
 
 #view-client .floating-membership-btn {

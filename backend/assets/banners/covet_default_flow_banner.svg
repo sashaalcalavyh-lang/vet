@@ -10,5 +10,5 @@
   <circle cx="178" cy="150" r="84" fill="#FFFFFF" stroke="#0D9488" stroke-width="4"/>
   <rect x="165" y="112" width="26" height="76" rx="6" fill="#0D9488"/>
   <rect x="140" y="137" width="76" height="26" rx="6" fill="#0D9488"/>
-  <text x="315" y="168" font-family="Georgia, serif" font-size="44" font-weight="bold" fill="#004D40">CoVet • Ficha Clínica Digital</text>
+  <text x="315" y="168" font-family="Georgia, serif" font-size="42" font-weight="bold" fill="#004D40">LazoVet • Ficha Clínica Digital</text>
 </svg>

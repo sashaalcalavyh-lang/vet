@@ -155,7 +155,7 @@
           },
           {
             "type": "TextCaption",
-            "text": "Atención clínica gestionada por ${data.nombre_clinica} • CoVet."
+            "text": "Atención clínica gestionada por ${data.nombre_clinica} • LazoVet."
           },
           {
             "type": "Footer",

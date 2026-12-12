@@ -1,6 +1,6 @@
 import gsap from 'gsap';
 import { initCovetLanding } from './covet-landing.js';
-// CoVet Frontend — Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp
+// LazoVet Frontend — Núcleo Clínico SOAP, Triaje con IA & Fidelización WhatsApp
 // Monorepo Hetzner VPS + Vercel Edge
 
 import Lenis from 'lenis';
@@ -206,7 +206,7 @@ function recolorClientMascots(species, primaryHex) {
         let imgEl = box.querySelector('img');
         if (!imgEl && (box.id === 'vet-home-mascot-stage' || box.id === 'vet-dictate-mascot-stage')) {
           imgEl = document.createElement('img');
-          imgEl.alt = 'Asistente clínico CoVet';
+          imgEl.alt = 'Asistente clínico LazoVet';
           imgEl.className = 'vet-mascot-3d-img';
           box.innerHTML = '';
           box.appendChild(imgEl);
@@ -2002,7 +2002,7 @@ triageExecutionForm.addEventListener('submit', async (e) => {
   };
 
   btnBlockSlot.disabled = true;
-  btnBlockSlotLabel.textContent = 'Bloqueando cupo con Agente CoVet...';
+  btnBlockSlotLabel.textContent = 'Bloqueando cupo con Agente LazoVet...';
 
   try {
     const res = await fetch(`${API_BASE}/api/v1/covet/triage-execute`, {
@@ -2042,7 +2042,7 @@ function renderHoldStage(result, payload) {
   if (result.paciente_reconocido) {
     patientRecognizedBanner.classList.remove('hidden');
     patientRecognizedTitle.textContent = `✨ ¡Hola de nuevo, ${payload.tutor_nombre}!`;
-    patientRecognizedText.textContent = `El Agente CoVet encontró el historial clínico previo de ${payload.paciente_nombre} en la base de datos y ya lo adjuntó a la ficha del veterinario.`;
+    patientRecognizedText.textContent = `El Agente LazoVet encontró el historial clínico previo de ${payload.paciente_nombre} en la base de datos y ya lo adjuntó a la ficha del veterinario.`;
   } else {
     patientRecognizedBanner.classList.add('hidden');
   }
@@ -2069,7 +2069,7 @@ function renderHoldStage(result, payload) {
   const btnHoldWaFlow = document.getElementById('btn-hold-whatsapp-flow');
   if (btnHoldWaFlow) {
     const waFlowMsg =
-      `🐾 *CoVet — Confirmación de Reserva #${result.cita_id || activeTriageCitaId}*\n\n` +
+      `🐾 *LazoVet — Confirmación de Reserva #${result.cita_id || activeTriageCitaId}*\n\n` +
       `Hola ${brandDoctorName}, acabo de reservar mi cupo y te envío el comprobante / coordinación:\n` +
       `• *Paciente:* ${payload.paciente_nombre} (${payload.especie})\n` +
       `• *Tutor(a):* ${payload.tutor_nombre} (${payload.tutor_telefono})\n` +
@@ -2929,7 +2929,7 @@ function buildVetWhatsAppLink(fiche) {
   const friendlyBlock = resumenAmigable ? `\n💬 *En palabras sencillas:*\n${resumenAmigable}\n` : '';
 
   const msg = 
-`🩺 *CoVet — Resumen de Atención y Receta Médica Oficial*
+`🩺 *LazoVet — Resumen de Atención y Receta Médica Oficial*
 
 Hola *${tutorNombre}*, te comparto el resumen clínico y la receta de la consulta de *${pacienteNombre}*:
 ${friendlyBlock}
@@ -4412,9 +4412,9 @@ let currentActiveBrandData = null;
 let currentSaasMpLink = null;
 
 const SAAS_PLAN_PRICES = {
-  LOW_COST: { nombre: 'CoVet Plan Low-Cost Individual (Mensual)', monto: 14990 },
-  PRO_WHITE_LABEL: { nombre: 'CoVet Plan Pro White-Label (Mensual)', monto: 29990 },
-  CLINICA_MULTI: { nombre: 'CoVet Plan Clínica Física Multi-Box (Mensual)', monto: 49990 }
+  LOW_COST: { nombre: 'LazoVet Piloto Fundadores (3 Meses)', monto: 54990 },
+  PRO_WHITE_LABEL: { nombre: 'LazoVet Plan Independiente Pro (Mensual)', monto: 29990 },
+  CLINICA_MULTI: { nombre: 'LazoVet Plan Clínica / Equipo (Mensual)', monto: 54990 }
 };
 
 // Auto-formateo del slug en minúsculas y guiones
@@ -4779,7 +4779,7 @@ if (btnShareBrandWa) {
       : '';
 
     const message =
-      `Hola ${name} 👋, acá tienes tu portal clínico CoVet 100% personalizado para tu consulta con cumplimiento estricto Ley 21.719 de Protección de Datos Personales:\n\n` +
+      `Hola ${name} 👋, acá tienes tu portal clínico LazoVet 100% personalizado para tu consulta con cumplimiento estricto Ley 21.719 de Protección de Datos Personales:\n\n` +
       `🐾 Portal de Atención para tus Tutores:\n${links.client}\n\n` +
       `🩺 Tu Panel Veterinario con IA SOAP:\n${links.vet}${vetEmailInfo}\n\n` +
       `✅ Consentimiento informado trazable\n` +
@@ -4984,7 +4984,7 @@ async function initWhiteLabelBranding() {
       const respName = data.razon_social || data.nombre_fantasia;
       const respRut = data.rut_responsable ? ` (RUT: ${data.rut_responsable})` : '';
       const respEmail = data.email_privacidad ? ` | Correo ARSOP+: ${data.email_privacidad}` : '';
-      controllerText.innerHTML = `El <strong>Responsable del Tratamiento</strong> (Data Controller) es <strong>${escapeHtml(respName)}</strong>${escapeHtml(respRut)}${escapeHtml(respEmail)}. CoVet Chile SpA opera como <strong>Encargado del Tratamiento</strong> (Data Processor) bajo el Acuerdo de Tratamiento de Datos (DPA) legalmente vigente.`;
+      controllerText.innerHTML = `El <strong>Responsable del Tratamiento</strong> (Data Controller) es <strong>${escapeHtml(respName)}</strong>${escapeHtml(respRut)}${escapeHtml(respEmail)}. LazoVet Chile opera como <strong>Encargado del Tratamiento</strong> (Data Processor) bajo el Acuerdo de Tratamiento de Datos (DPA) legalmente vigente.`;
     }
 
     console.log(`[White-Label] Marca cargada: ${data.nombre_fantasia} (${data.slug})`);
@@ -7452,7 +7452,7 @@ function refreshVetHomeMascots() {
     if (!box) return;
     if (!box.querySelector('img')) {
       const img = document.createElement('img');
-      img.alt = 'Asistente clínico CoVet';
+      img.alt = 'Asistente clínico LazoVet';
       img.className = 'vet-mascot-3d-img';
       if (typeof get3DMascotUrl === 'function') {
         img.src = get3DMascotUrl(sp);

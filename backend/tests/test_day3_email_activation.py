@@ -47,7 +47,7 @@ class TestDay3EmailActivation(unittest.TestCase):
 
         # Con Brevo configurado -> envía POST HTTPS con attachment PDF
         os.environ["EMAIL_PROVIDER"] = "brevo"
-        os.environ["EMAIL_FROM_ADDRESS"] = "CoVet Clínica <sashaalcalavyh@gmail.com>"
+        os.environ["EMAIL_FROM_ADDRESS"] = "LazoVet Clínica <sashaalcalavyh@gmail.com>"
         os.environ["BREVO_API_KEY"] = "xkeysib-test-123456"
 
         fake_resp = MagicMock()
@@ -82,7 +82,7 @@ class TestDay3EmailActivation(unittest.TestCase):
         self.assertEqual(captured["url"], "https://api.brevo.com/v3/smtp/email")
         self.assertEqual(captured["json"]["sender"]["email"], "sashaalcalavyh@gmail.com")
         self.assertEqual(len(captured["json"]["attachment"]), 1)
-        self.assertEqual(captured["json"]["attachment"][0]["name"], "CoVet_Prueba_Receta.pdf")
+        self.assertEqual(captured["json"]["attachment"][0]["name"], "LazoVet_Prueba_Receta.pdf")
 
 
 if __name__ == "__main__":

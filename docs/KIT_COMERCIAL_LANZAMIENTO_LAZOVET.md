@@ -1,4 +1,4 @@
-# CoVet Chile — Kit Comercial de Lanzamiento (Día 7 ✅)
+# LazoVet Chile — Kit Comercial de Lanzamiento (Día 7 ✅)
 
 > **Estado en producción (`https://vet.142.132.233.38.sslip.io`):** Operativo al 100%, aislamiento multi-clínica validado (`25/25` tests en verde), correos automáticos Brevo (`$0`), cobros SaaS MercadoPago + Transferencia (`$0` comisión) y backups diarios cifrados AES-256 verificados con restauración real en PostgreSQL 16.
 
@@ -23,7 +23,7 @@ Hola Dr./Dra. [NOMBRE] 👋 ¿Cómo estás?
 
 Te muestro rápido algo que armé pensado justo para veterinarios que atienden a domicilio, por telemedicina o en consulta particular sin perder horas pasando fichas ni persiguiendo pagos:
 
-Se llama CoVet y funciona directo con tu marca y tus colores (sin que tus tutores bajen apps):
+Se llama LazoVet y funciona directo con tu marca y tus colores (sin que tus tutores bajen apps):
 🩺 Dictas la consulta por voz en 30 segundos y la IA arma el SOAP separado si viste 2 o 3 mascotas juntas.
 📄 Genera al tiro la Receta PDF con tu firma dibujada + Orden de Exámenes + Certificado y se los envía por correo y WhatsApp ($0 en plantillas con tu QR de consulta).
 📅 Agenda con bloqueo de cupo, pin GPS para ir al domicilio en 1 toque (Waze/Maps) y recordatorios automáticos de citas y vacunas 24h antes.

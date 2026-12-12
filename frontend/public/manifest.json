@@ -1,6 +1,6 @@
 {
-  "name": "CoVet — Fichas Clínicas con IA",
-  "short_name": "CoVet",
+  "name": "LazoVet — Fichas Clínicas con IA",
+  "short_name": "LazoVet",
   "description": "Dictado de voz a ficha clínica SOAP y recordatorios automatizados por WhatsApp para clínicas veterinarias",
   "start_url": "/",
   "display": "standalone",
