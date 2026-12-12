@@ -334,7 +334,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
           <button type="button" class="covet-theme-btn js-covet-theme-toggle" aria-label="Cambiar tema">🌙</button>
         </div>
 
-        <div class="covet-watermark" aria-hidden="true">COVET</div>
+        <div class="covet-watermark" aria-hidden="true">LAZOVET</div>
 
         <div class="covet-cover-center">
           <button type="button" class="covet-dir-arrow covet-dir-arrow--left" id="btn-covet-go-tutor" aria-label="Tutor — Ir a la vista de tutores">

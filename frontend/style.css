@@ -10891,17 +10891,17 @@ body.theme-dark .covet-landing-root {
 
 /* === COVET WATERMARK ALARGADO === */
 .covet-watermark {
-  font-size: clamp(7.5rem, 22vh, 18rem) !important;
-  letter-spacing: 0.2em !important;
-  transform: translate(-50%, -50%) rotate(-90deg) scaleX(1.22) !important;
+  font-size: clamp(5.2rem, 15.5vh, 13.5rem) !important;
+  letter-spacing: 0.14em !important;
+  transform: translate(-50%, -50%) rotate(-90deg) scaleX(1.06) !important;
   line-height: 1 !important;
 }
 
 @media (max-width: 760px) {
   .covet-watermark {
-    font-size: clamp(6.5rem, 19vh, 12rem) !important;
-    letter-spacing: 0.22em !important;
-    transform: translate(-50%, -50%) rotate(-90deg) scaleX(1.28) !important;
+    font-size: clamp(4.2rem, 13vh, 8.8rem) !important;
+    letter-spacing: 0.14em !important;
+    transform: translate(-50%, -50%) rotate(-90deg) scaleX(1.08) !important;
   }
 }
 
