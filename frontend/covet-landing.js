@@ -239,10 +239,10 @@ function escapeHtml(str) {
 
 function getLogoSvg(size = 'hero', uid = 'main') {
   const cls = size === 'mini' ? 'covet-logo-svg covet-logo-svg--mini' : 'covet-logo-svg covet-logo-svg--hero';
-  const showSub = size !== 'mini';
-  const vb = showSub ? '0 0 420 142' : '0 0 260 84';
+  const isHero = size !== 'mini';
+  const vb = isHero ? '0 0 420 104' : '0 0 260 84';
   return `
-    <svg class="${cls}" viewBox="${vb}" role="img" aria-label="LazoVet — Para veterinarios y tutores" xmlns="http://www.w3.org/2000/svg">
+    <svg class="${cls}" viewBox="${vb}" role="img" aria-label="LazoVet" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="covetGrad-${uid}" x1="0%" y1="30%" x2="100%" y2="70%">
           <stop offset="0%" class="covet-grad-stop-1" />
@@ -250,12 +250,9 @@ function getLogoSvg(size = 'hero', uid = 'main') {
           <stop offset="100%" class="covet-grad-stop-3" />
         </linearGradient>
       </defs>
-      <text x="${showSub ? 210 : 130}" y="${showSub ? 82 : 60}" text-anchor="middle"
+      <text x="${isHero ? 210 : 130}" y="${isHero ? 78 : 60}" text-anchor="middle"
         font-family="Georgia, 'Times New Roman', serif" font-weight="600"
-        font-size="${showSub ? 84 : 52}" letter-spacing="-1.5" fill="url(#covetGrad-${uid})">LazoVet</text>
-      ${showSub ? `<text x="210" y="122" text-anchor="middle"
-        font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-weight="400"
-        font-size="25" letter-spacing="0.2" class="covet-logo-sub">Para veterinarios y tutores</text>` : ''}
+        font-size="${isHero ? 86 : 52}" letter-spacing="-1.5" fill="url(#covetGrad-${uid})">LazoVet</text>
     </svg>
   `;
 }
@@ -296,7 +293,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
   if (!root) return;
 
   document.body.classList.add('covet-landing-active');
-  document.title = 'LazoVet — Para veterinarios y tutores';
+  document.title = 'LazoVet — Software Veterinario IA, Ficha SOAP y Recetas PDF';
   root.classList.remove('hidden');
   root.setAttribute('data-lenis-prevent', '');
 
@@ -350,6 +347,7 @@ export function initCovetLanding({ apiBase = '' } = {}) {
               <div class="covet-cat-shadow" id="covet-cat-shadow"></div>
             </div>
             <div class="covet-brand-lockup">
+              <h1 class="sr-only">LazoVet — Software veterinario con IA, ficha clínica SOAP, recetas PDF y carné digital en Chile</h1>
               ${getLogoSvg('hero', 'cover')}
             </div>
           </div>
